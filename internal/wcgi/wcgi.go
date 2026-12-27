@@ -28,9 +28,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/sources"
-	"github.com/git404x/JioIDU/internal/sysx"
+	"jioidu/internal/logx"
+	"jioidu/internal/sources"
+	"jioidu/internal/sysx"
 )
 
 const (
@@ -729,7 +729,7 @@ func Unlock(ctx context.Context, cfg *sources.Config, api *Api, opts UnlockOptio
 	api.Logout(ctx)
 
 	if verdict.MethodClosed && !opts.Force && !verdict.DosAvailable && !verdict.DosUnknown {
-		return fmt.Errorf("%w: no injection routes available; use `breeze` or UART (%s)", ErrUnsupportedFirmware, cfg.Defaults.BreezeGuideURL)
+		return fmt.Errorf("%w: no injection routes available; use `breeze` or UART (%s)", ErrUnsupportedFirmware, cfg.Defaults.BreezeGuidePath)
 	}
 
 	addr, err := CallbackAddress(api.Host, opts.AddressOverride)

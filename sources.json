@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-27T19:50:00+05:30",
+  "updated_at": "2026-12-27T14:20:00Z",
   "discovery": {
     "openwrt_versions_url": "https://downloads.openwrt.org/.versions.json",
     "openwrt_profiles_url_template": "https://downloads.openwrt.org/releases/{version}/targets/{target}/profiles.json",
@@ -17,7 +17,7 @@
     "stock_backup_key": "/etc/server.key",
     "staging_path": "/a",
     "breeze_output": "encrypted_backup_mod.tar.gz",
-    "breeze_guide_url": "https://github.com/git404x/JioIDU/blob/main/docs/stock-unlock.md",
+    "breeze_guide_path": "docs/stock-unlock.md",
     "doh_resolver_url": "https://dns.adguard-dns.com/dns-query",
     "bootstrap_dns": [
       "94.140.14.14",
@@ -51,6 +51,7 @@
     "6j01": {
       "title": "JIDU6J01 (JioRouter AX6000, MediaTek MT7986A)",
       "arch_family": "mediatek",
+      "nand_geometry": "mediatek_ubi2",
       "aliases": [
         "JIDU6J01",
         "JIDU6201",
@@ -95,6 +96,7 @@
     "6101": {
       "title": "JIDU6101 (JioRouter AX6000, MediaTek MT7986A)",
       "arch_family": "mediatek",
+      "nand_geometry": "mediatek_ubi2",
       "aliases": [
         "JIDU6101"
       ],

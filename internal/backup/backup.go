@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/mfg"
-	"github.com/git404x/JioIDU/internal/sources"
-	"github.com/git404x/JioIDU/internal/sysx"
+	"jioidu/internal/logx"
+	"jioidu/internal/mfg"
+	"jioidu/internal/sources"
+	"jioidu/internal/sysx"
 )
 
 type Options struct {

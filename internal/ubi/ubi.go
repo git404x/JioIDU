@@ -18,9 +18,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/sources"
-	"github.com/git404x/JioIDU/internal/sysx"
+	"jioidu/internal/logx"
+	"jioidu/internal/sources"
+	"jioidu/internal/sysx"
 )
 
 const (

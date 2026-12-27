@@ -18,15 +18,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/backup"
-	"github.com/git404x/JioIDU/internal/flash"
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/openwrt"
-	"github.com/git404x/JioIDU/internal/qa"
-	"github.com/git404x/JioIDU/internal/sources"
-	"github.com/git404x/JioIDU/internal/sysx"
-	"github.com/git404x/JioIDU/internal/ubi"
-	"github.com/git404x/JioIDU/internal/wcgi"
+	"jioidu/internal/backup"
+	"jioidu/internal/flash"
+	"jioidu/internal/logx"
+	"jioidu/internal/openwrt"
+	"jioidu/internal/qa"
+	"jioidu/internal/sources"
+	"jioidu/internal/sysx"
+	"jioidu/internal/ubi"
+	"jioidu/internal/wcgi"
 )
 
 type globalOpts struct {

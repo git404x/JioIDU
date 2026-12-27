@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/sysx"
+	"jioidu/internal/logx"
+	"jioidu/internal/sysx"
 )
 
 const (

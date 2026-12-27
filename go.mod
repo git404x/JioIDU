@@ -1,3 +1,3 @@
-module github.com/git404x/JioIDU
+module jioidu
 
 go 1.26

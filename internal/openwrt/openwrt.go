@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/sysx"
+	"jioidu/internal/logx"
+	"jioidu/internal/sysx"
 )
 
 // MaxMWAN3SectionLen guards against iptables-nft chain truncation (28-31 char kernel limit).

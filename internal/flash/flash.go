@@ -20,10 +20,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/sources"
-	"github.com/git404x/JioIDU/internal/sysx"
-	"github.com/git404x/JioIDU/internal/ubi"
+	"jioidu/internal/logx"
+	"jioidu/internal/sources"
+	"jioidu/internal/sysx"
+	"jioidu/internal/ubi"
 )
 
 const mfgIDCmd = `d=$(grep -i mfg /proc/mtd | head -n1 | cut -d: -f1); [ -n "$d" ] || exit 2; h=$(sha256sum "/dev/$d") || exit 4; printf "%s\n" "${h%% *}"`

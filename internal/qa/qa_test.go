@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/logx"
+	"jioidu/internal/logx"
 )
 
 func TestDefaultStateDir(t *testing.T) {

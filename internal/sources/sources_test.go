@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/git404x/JioIDU/internal/logx"
+	"jioidu/internal/logx"
 )
 
 func TestLoadRepositorySourcesJSON(t *testing.T) {

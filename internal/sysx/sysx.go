@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/logx"
+	"jioidu/internal/logx"
 )
 
 type CmdResult struct {

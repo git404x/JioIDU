@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/sources"
+	"jioidu/internal/logx"
+	"jioidu/internal/sources"
 )
 
 func TestInjectorBudgetAndEncoding(t *testing.T) {

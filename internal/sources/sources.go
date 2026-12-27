@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/git404x/JioIDU/internal/logx"
-	"github.com/git404x/JioIDU/internal/sysx"
+	"jioidu/internal/logx"
+	"jioidu/internal/sysx"
 )
 
 type Config struct {
@@ -43,7 +43,7 @@ type DefaultsConfig struct {
 	StockBackupKey       string   `json:"stock_backup_key"`
 	StagingPath          string   `json:"staging_path"`
 	BreezeOutput         string   `json:"breeze_output"`
-	BreezeGuideURL       string   `json:"breeze_guide_url"`
+	BreezeGuidePath      string   `json:"breeze_guide_path"`
 	DohResolverURL       string   `json:"doh_resolver_url"`
 	BootstrapDNS         []string `json:"bootstrap_dns"`
 }
@@ -66,11 +66,12 @@ type NANDGeom struct {
 }
 
 type ModelSpec struct {
-	Title      string      `json:"title"`
-	ArchFamily string      `json:"arch_family"`
-	Aliases    []string    `json:"aliases"`
-	OpenWrt    OpenWrtSpec `json:"openwrt"`
-	Boot       BootSpec    `json:"boot"`
+	Title        string      `json:"title"`
+	ArchFamily   string      `json:"arch_family"`
+	NANDGeometry string      `json:"nand_geometry,omitempty"`
+	Aliases      []string    `json:"aliases"`
+	OpenWrt      OpenWrtSpec `json:"openwrt"`
+	Boot         BootSpec    `json:"boot"`
 }
 
 type OpenWrtSpec struct {
