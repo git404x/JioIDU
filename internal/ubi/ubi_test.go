@@ -377,4 +377,18 @@ func TestBuildFactoryUBIWithRealUbinize(t *testing.T) {
 	if err := BuildFactoryUBI(context.Background(), logx.Nop(), badInit, filepath.Join(dir, "out", "bad.ubi"), geom); err == nil {
 		t.Fatal("expected BuildFactoryUBI to reject invalid FIT input")
 	}
+
+	// Non-divisible MinIOBytes must be rejected by validateGeom.
+	badGeom := geom
+	badGeom.MinIOBytes = 3000
+	if err := validateGeom(badGeom, true); err == nil {
+		t.Fatal("expected non-divisible min_io_bytes to fail")
+	}
+
+	// Path containing '=' must be rejected before creating INI config.
+	eqPath := filepath.Join(dir, "fit=evil.bin")
+	_ = os.WriteFile(eqPath, fit, 0o644)
+	if err := BuildFactoryUBI(context.Background(), logx.Nop(), eqPath, filepath.Join(dir, "out", "eq.ubi"), geom); err == nil {
+		t.Fatal("expected BuildFactoryUBI to reject '=' in path")
+	}
 }

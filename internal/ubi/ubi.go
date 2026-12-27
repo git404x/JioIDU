@@ -52,8 +52,8 @@ func validateGeom(geom sources.NANDGeom, requireMinIO bool) error {
 	if geom.PEBBytes <= 0 {
 		return fmt.Errorf("invalid NAND geometry: peb_bytes=%d", geom.PEBBytes)
 	}
-	if requireMinIO && geom.MinIOBytes <= 0 {
-		return fmt.Errorf("invalid NAND geometry: min_io_bytes=%d", geom.MinIOBytes)
+	if (requireMinIO || geom.MinIOBytes > 0) && (geom.MinIOBytes <= 0 || geom.PEBBytes%geom.MinIOBytes != 0) {
+		return fmt.Errorf("invalid NAND geometry: min_io_bytes=%d must divide peb_bytes=%d", geom.MinIOBytes, geom.PEBBytes)
 	}
 	if geom.VIDOffset < ubiHeaderSize || geom.VIDOffset+ubiHeaderSize > geom.DataOffset || geom.DataOffset >= geom.PEBBytes {
 		return fmt.Errorf("invalid NAND geometry offsets: vid_offset=%d data_offset=%d peb_bytes=%d",
@@ -180,15 +180,19 @@ func VerifyUBI(path string, expectedFIT []byte, geom sources.NANDGeom) (Summary,
 	if err := validateGeom(geom, false); err != nil {
 		return Summary{}, err
 	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return Summary{}, fmt.Errorf("stat UBI %s: %w", path, err)
+	}
+	if st.Size() == 0 || st.Size()%int64(geom.PEBBytes) != 0 {
+		return Summary{}, fmt.Errorf("UBI %s size %d is not a non-zero multiple of PEB size %d", path, st.Size(), geom.PEBBytes)
+	}
+	if geom.MTD6MaxBytes > 0 && st.Size() > geom.MTD6MaxBytes {
+		return Summary{}, fmt.Errorf("UBI %s size %d exceeds partition limit %d", path, st.Size(), geom.MTD6MaxBytes)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return Summary{}, fmt.Errorf("read UBI %s: %w", path, err)
-	}
-	if len(raw) == 0 || len(raw)%geom.PEBBytes != 0 {
-		return Summary{}, fmt.Errorf("UBI %s size %d is not a non-zero multiple of PEB size %d", path, len(raw), geom.PEBBytes)
-	}
-	if geom.MTD6MaxBytes > 0 && int64(len(raw)) > geom.MTD6MaxBytes {
-		return Summary{}, fmt.Errorf("UBI %s size %d exceeds partition limit %d", path, len(raw), geom.MTD6MaxBytes)
 	}
 
 	pebs := len(raw) / geom.PEBBytes
@@ -320,6 +324,9 @@ func BuildFactoryUBI(ctx context.Context, log *logx.Logger, initramfsPath, outPa
 	absInitramfs, err := filepath.Abs(initramfsPath)
 	if err != nil {
 		return fmt.Errorf("resolve initramfs path %s: %w", initramfsPath, err)
+	}
+	if strings.ContainsAny(absInitramfs, "\r\n=") {
+		return fmt.Errorf("initramfs path %q contains invalid characters", absInitramfs)
 	}
 
 	outDir := filepath.Dir(outPath)

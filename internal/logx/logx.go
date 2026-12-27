@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -57,14 +57,19 @@ func New(opts Options) (*Logger, error) {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, fmt.Errorf("create log dir %s: %w", dir, err)
 		}
-		name := fmt.Sprintf("jioidu-%s-%s.log", time.Now().Format("20060102-150405"), cmdSlug)
-		p := filepath.Join(dir, name)
-		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		pattern := fmt.Sprintf("jioidu-%s-%s-*.log", time.Now().Format("20060102-150405"), cmdSlug)
+		f, err := os.CreateTemp(dir, pattern)
 		if err != nil {
-			return nil, fmt.Errorf("open log file %s: %w", p, err)
+			return nil, fmt.Errorf("create log file in %s: %w", dir, err)
+		}
+		if err := f.Chmod(0o600); err != nil {
+			p := f.Name()
+			_ = f.Close()
+			_ = os.Remove(p)
+			return nil, fmt.Errorf("chmod log file %s: %w", p, err)
 		}
 		l.file = f
-		l.logPath = p
+		l.logPath = f.Name()
 	}
 	return l, nil
 }
@@ -108,7 +113,7 @@ func (l *Logger) LogPath() string {
 }
 
 func (l *Logger) RegisterSecret(secret string) {
-	if l == nil || len(secret) < 4 {
+	if l == nil || len(secret) < 2 {
 		return
 	}
 	l.mu.Lock()
@@ -119,6 +124,12 @@ func (l *Logger) RegisterSecret(secret string) {
 		}
 	}
 	l.secrets = append(l.secrets, secret)
+	sort.Slice(l.secrets, func(i, j int) bool {
+		if len(l.secrets[i]) != len(l.secrets[j]) {
+			return len(l.secrets[i]) > len(l.secrets[j])
+		}
+		return l.secrets[i] < l.secrets[j]
+	})
 }
 
 func (l *Logger) scrub(msg string) string {

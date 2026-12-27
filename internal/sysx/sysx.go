@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -325,8 +327,8 @@ func IsWireless(iface string) bool {
 }
 
 func HasSubnetIP(ctx context.Context, log *logx.Logger, iface, prefix string) bool {
-	if iface == "" {
-		return true
+	if iface == "" || prefix == "" {
+		return false
 	}
 	res, _ := RunCmd(ctx, log, "ip", "-4", "-o", "addr", "show", iface)
 	for _, field := range strings.Fields(res.Stdout) {
@@ -335,6 +337,54 @@ func HasSubnetIP(ctx context.Context, log *logx.Logger, iface, prefix string) bo
 		}
 	}
 	return false
+}
+
+// SubnetPrefix returns the /24 IPv4 prefix ("a.b.c.") for an IPv4 address string.
+func SubnetPrefix(ipStr string) string {
+	ip := net.ParseIP(strings.TrimSpace(ipStr)).To4()
+	if ip == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d.", ip[0], ip[1], ip[2])
+}
+
+// DefaultWiredIface detects an active physical wired NIC from /sys/class/net.
+func DefaultWiredIface() string { return defaultNetIface(false) }
+
+// DefaultWirelessIface detects an active wireless NIC from /sys/class/net.
+func DefaultWirelessIface() string { return defaultNetIface(true) }
+
+func defaultNetIface(wantWireless bool) string {
+	entries, err := os.ReadDir("/sys/class/net")
+	if err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+
+	var fallback string
+	for _, name := range names {
+		if name == "" || name == "lo" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join("/sys/class/net", name, "device")); err != nil {
+			continue
+		}
+		if IsWireless(name) != wantWireless {
+			continue
+		}
+		stateBytes, err := os.ReadFile(filepath.Join("/sys/class/net", name, "operstate"))
+		if err == nil && strings.TrimSpace(string(stateBytes)) == "up" {
+			return name
+		}
+		if fallback == "" {
+			fallback = name
+		}
+	}
+	return fallback
 }
 
 func TailscaleStatus(ctx context.Context, log *logx.Logger) (bool, string) {

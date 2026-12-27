@@ -125,10 +125,50 @@ func Load(override string) (*Config, string, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, "", fmt.Errorf("parse %s: %w", path, err)
 	}
+	if cfg.SchemaVersion != 1 {
+		return nil, "", fmt.Errorf("%s unsupported schema_version %d (want 1)", path, cfg.SchemaVersion)
+	}
+	if strings.TrimSpace(cfg.Defaults.StockRouterURL) == "" {
+		return nil, "", fmt.Errorf("%s missing defaults.stock_router_url", path)
+	}
 	if len(cfg.Models) == 0 {
 		return nil, "", fmt.Errorf("%s has no models entries", path)
 	}
+	for k, m := range cfg.Models {
+		if m == nil {
+			return nil, "", fmt.Errorf("%s model %q is null", path, k)
+		}
+		if strings.TrimSpace(m.OpenWrt.Target) == "" || strings.TrimSpace(m.Boot.Strategy) == "" {
+			return nil, "", fmt.Errorf("%s model %q missing openwrt.target or boot.strategy", path, k)
+		}
+		if m.NANDGeometry != "" {
+			if _, ok := cfg.NANDGeometry[m.NANDGeometry]; !ok {
+				return nil, "", fmt.Errorf("%s model %q references unknown nand_geometry %q", path, k, m.NANDGeometry)
+			}
+		}
+	}
 	return &cfg, path, nil
+}
+
+// GeomForModel resolves the NAND geometry definition configured for a model key or alias.
+func (c *Config) GeomForModel(family string) (NANDGeom, bool) {
+	spec, err := c.ResolveModel(family)
+	if err != nil {
+		var ok bool
+		_, spec, ok = c.FindByAlias(family)
+		if !ok {
+			return NANDGeom{}, false
+		}
+	}
+	geomKey := spec.NANDGeometry
+	if geomKey == "" && spec.ArchFamily == "mediatek" {
+		geomKey = "mediatek_ubi2"
+	}
+	if geomKey == "" {
+		return NANDGeom{}, false
+	}
+	g, ok := c.NANDGeometry[geomKey]
+	return g, ok
 }
 
 func (c *Config) ProfilesDir(override string) string {
@@ -206,11 +246,41 @@ type githubReleaseResp struct {
 	} `json:"assets"`
 }
 
+func classifyGitHubRole(assetName, profile string) string {
+	if profile != "" && strings.Contains(assetName, "jidu") {
+		short := strings.TrimPrefix(profile, "jiorouter_ax6000-")
+		if !strings.Contains(assetName, profile) && (short == "" || !strings.Contains(assetName, short)) {
+			return ""
+		}
+	}
+	switch {
+	case strings.Contains(assetName, "factory.ubi"):
+		return "factory"
+	case strings.Contains(assetName, "smallbuffers"):
+		return "smallbuffers"
+	case strings.Contains(assetName, "sysupgrade"):
+		return "sysupgrade"
+	case strings.Contains(assetName, "initramfs-uImage"):
+		return "initramfs"
+	default:
+		return ""
+	}
+}
+
 // Update refreshes upstream OpenWrt release hashes/URLs and GitHub releases inside sources.json.
 func Update(ctx context.Context, log *logx.Logger, srcPath string, checkOnly bool) (bool, error) {
 	cfg, resolved, err := Load(srcPath)
 	if err != nil {
 		return false, err
+	}
+	if !checkOnly {
+		dirCheck, err := os.CreateTemp(filepath.Dir(resolved), ".sources-wcheck-*")
+		if err != nil {
+			return false, fmt.Errorf("sources target %s directory not writable: %w", resolved, err)
+		}
+		tmpProbe := dirCheck.Name()
+		_ = dirCheck.Close()
+		_ = os.Remove(tmpProbe)
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
 
@@ -235,6 +305,9 @@ func Update(ctx context.Context, log *logx.Logger, srcPath string, checkOnly boo
 	}
 	results, err := sysx.Parallel(ctx, keys, func(cctx context.Context, key string) (modelChange, error) {
 		m := cfg.Models[key]
+		if m.OpenWrt.Images == nil {
+			m.OpenWrt.Images = make(map[string]*ImageAsset)
+		}
 		if m.OpenWrt.GitHubRepo != "" {
 			apiURL := strings.ReplaceAll(cfg.Discovery.GitHubLatestAPITemplate, "{repo}", m.OpenWrt.GitHubRepo)
 			var rel githubReleaseResp
@@ -244,27 +317,47 @@ func Update(ctx context.Context, log *logx.Logger, srcPath string, checkOnly boo
 			changed := m.OpenWrt.ReleaseTag != rel.TagName
 			m.OpenWrt.Version = rel.TagName
 			m.OpenWrt.ReleaseTag = rel.TagName
+			primaryRoles := make(map[string]bool)
 			for _, a := range rel.Assets {
 				sha := strings.TrimPrefix(a.Digest, "sha256:")
-				var role string
-				switch {
-				case strings.Contains(a.Name, "factory.ubi"):
-					role = "factory"
-				case strings.Contains(a.Name, "smallbuffers"):
-					role = "smallbuffers"
-				case strings.Contains(a.Name, "sysupgrade"):
-					role = "sysupgrade"
-				case strings.Contains(a.Name, "initramfs-uImage"):
-					role = "initramfs"
-				}
+				role := classifyGitHubRole(a.Name, m.OpenWrt.Profile)
 				if role == "" || sha == "" {
 					continue
 				}
+				primaryRoles[role] = true
 				prev := m.OpenWrt.Images[role]
-				if prev == nil || prev.SHA256 != sha || prev.URL != a.BrowserDownloadURL {
+				if prev == nil || prev.SHA256 != sha || prev.URL != a.BrowserDownloadURL || prev.Name != a.Name || prev.Size != a.Size {
 					changed = true
 					m.OpenWrt.Images[role] = &ImageAsset{
 						Name: a.Name, SHA256: sha, Size: a.Size, URL: a.BrowserDownloadURL,
+					}
+				}
+			}
+			if m.OpenWrt.FallbackMirrorRepo != "" {
+				var fbURL string
+				if m.OpenWrt.FallbackTag != "" && cfg.Discovery.GitHubReleaseAPITemplate != "" {
+					fbURL = strings.NewReplacer("{repo}", m.OpenWrt.FallbackMirrorRepo, "{tag}", m.OpenWrt.FallbackTag).Replace(cfg.Discovery.GitHubReleaseAPITemplate)
+				} else if cfg.Discovery.GitHubLatestAPITemplate != "" {
+					fbURL = strings.ReplaceAll(cfg.Discovery.GitHubLatestAPITemplate, "{repo}", m.OpenWrt.FallbackMirrorRepo)
+				}
+				if fbURL != "" {
+					var fbRel githubReleaseResp
+					if err := fetchJSON(cctx, client, fbURL, &fbRel); err != nil {
+						return modelChange{}, fmt.Errorf("%s fallback mirror update: %w", key, err)
+					}
+					for _, a := range fbRel.Assets {
+						sha := strings.TrimPrefix(a.Digest, "sha256:")
+						role := classifyGitHubRole(a.Name, m.OpenWrt.Profile)
+						if role == "" || sha == "" || primaryRoles[role] {
+							continue
+						}
+						prev := m.OpenWrt.Images[role]
+						if prev == nil || prev.SHA256 != sha || prev.URL != a.BrowserDownloadURL || prev.Name != a.Name || prev.Size != a.Size {
+							changed = true
+							m.OpenWrt.Images[role] = &ImageAsset{
+								Name: a.Name, SHA256: sha, Size: a.Size, URL: a.BrowserDownloadURL,
+							}
+						}
 					}
 				}
 			}
@@ -298,7 +391,7 @@ func Update(ctx context.Context, log *logx.Logger, srcPath string, checkOnly boo
 			}
 			fURL := strings.NewReplacer("{version}", ver, "{target}", m.OpenWrt.Target, "{name}", im.Name).Replace(cfg.Discovery.OpenWrtFileURLTemplate)
 			prev := m.OpenWrt.Images[role]
-			if prev == nil || prev.SHA256 != im.SHA256 || prev.URL != fURL {
+			if prev == nil || prev.SHA256 != im.SHA256 || prev.URL != fURL || prev.Name != im.Name || prev.Size != im.Size {
 				changed = true
 				m.OpenWrt.Images[role] = &ImageAsset{Name: im.Name, SHA256: im.SHA256, Size: im.Size, URL: fURL}
 			}
@@ -320,7 +413,7 @@ func Update(ctx context.Context, log *logx.Logger, srcPath string, checkOnly boo
 		return anyChanged, nil
 	}
 
-	cfg.UpdatedAt = time.Now().Format(time.RFC3339)
+	cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	encoded, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return false, err

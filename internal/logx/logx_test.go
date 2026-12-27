@@ -36,3 +36,32 @@ func TestLoggerDualSinkAndSecretRedaction(t *testing.T) {
 		t.Fatalf("missing scrubbed entries: %s", text)
 	}
 }
+
+func TestUniqueLogFilesAndLongestSecretFirst(t *testing.T) {
+	dir := t.TempDir()
+	l1, err := New(Options{LogDir: dir, Command: "qa", NoColor: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2, err := New(Options{LogDir: dir, Command: "qa", NoColor: true})
+	if err != nil {
+		_ = l1.Close()
+		t.Fatal(err)
+	}
+	if l1.LogPath() == l2.LogPath() {
+		t.Fatalf("expected distinct log files, got %s", l1.LogPath())
+	}
+	l1.RegisterSecret("pass")
+	l1.RegisterSecret("passphrase123")
+	l1.Info("Secret value: passphrase123")
+	_ = l1.Close()
+	_ = l2.Close()
+
+	raw, err := os.ReadFile(l1.LogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "123") || !strings.Contains(string(raw), "Secret value: [REDACTED]") {
+		t.Fatalf("substring leak when redacting: %s", string(raw))
+	}
+}

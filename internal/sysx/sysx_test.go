@@ -32,3 +32,15 @@ func TestSSHClientOptsKeyAndNone(t *testing.T) {
 		t.Fatalf("expected none auth option")
 	}
 }
+
+func TestSubnetPrefix(t *testing.T) {
+	if got := SubnetPrefix("10.10.20.1"); got != "10.10.20." {
+		t.Fatalf("got %q, want 10.10.20.", got)
+	}
+	if got := SubnetPrefix("192.168.1.1"); got != "192.168.1." {
+		t.Fatalf("got %q, want 192.168.1.", got)
+	}
+	if got := SubnetPrefix("not-an-ip"); got != "" {
+		t.Fatalf("expected empty prefix for invalid IP, got %q", got)
+	}
+}
