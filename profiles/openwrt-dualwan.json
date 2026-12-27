@@ -1,0 +1,344 @@
+{
+  "schema_version": 1,
+  "name": "openwrt-dualwan",
+  "title": "OpenWrt 25.12.7 Dual-WAN (ZeroFi + Zero5 + AdGuard DoH + CAKE SQM + mwan3)",
+  "openwrt_version": "25.12.7",
+  "template": "openwrt-dualwan.uci",
+  "packages": [
+    "https-dns-proxy",
+    "luci-app-https-dns-proxy",
+    "sqm-scripts",
+    "luci-app-sqm",
+    "mwan3",
+    "luci-app-mwan3",
+    "kmod-usb-net-rndis",
+    "kmod-usb-net-cdc-ether"
+  ],
+  "variables": {
+    "HOSTNAME": {
+      "default": "jidu6201",
+      "placeholder": "<HOSTNAME>",
+      "required": false,
+      "description": "Router UCI system hostname"
+    },
+    "LAN_WIFI_PSK": {
+      "placeholder": "<LAN_WIFI_PSK>",
+      "required": true,
+      "description": "WPA2 PSK for ZeroFi and Zero5 access points"
+    },
+    "UPSTREAM_FIBER_SSID": {
+      "placeholder": "<UPSTREAM_FIBER_SSID>",
+      "required": true,
+      "description": "Upstream fiber AP SSID for wwan STA uplink"
+    },
+    "UPSTREAM_FIBER_PSK": {
+      "placeholder": "<UPSTREAM_FIBER_PSK>",
+      "required": true,
+      "description": "Upstream fiber AP WPA2 PSK for wwan STA uplink"
+    },
+    "GENERATED_DUID": {
+      "placeholder": "<GENERATED_DUID>",
+      "required": false,
+      "description": "Optional DHCPv6 DUID override (generated on device when omitted)"
+    },
+    "GENERATED_ULA_PREFIX": {
+      "placeholder": "<GENERATED_ULA_PREFIX>",
+      "required": false,
+      "description": "Optional IPv6 ULA prefix override (generated on device when omitted)"
+    }
+  },
+  "system": {
+    "hostname": "jidu6201",
+    "timezone": "IST-5:30",
+    "zonename": "Asia/Kolkata",
+    "leds": {
+      "led_red": {
+        "sysfs": "red:status",
+        "trigger": "none",
+        "default": "0"
+      },
+      "led_green": {
+        "sysfs": "green:status",
+        "trigger": "default-on"
+      },
+      "led_blue": {
+        "sysfs": "blue:status",
+        "trigger": "phy1assoc"
+      }
+    }
+  },
+  "dropbear": {
+    "interface": "lan",
+    "port": 22,
+    "password_auth": "on",
+    "root_password_auth": "on"
+  },
+  "network": {
+    "lan": {
+      "bridge": "br-lan",
+      "ports": [
+        "lan1",
+        "lan2",
+        "lan3",
+        "lan4"
+      ],
+      "ipv4_cidr": "10.10.10.1/24",
+      "ip6assign": 60
+    },
+    "lan5": {
+      "bridge": "br-5g",
+      "bridge_empty": true,
+      "ipv4_cidr": "10.10.20.1/24"
+    },
+    "wan": {
+      "device": "wan",
+      "proto": "dhcp",
+      "metric": 10,
+      "peerdns": false
+    },
+    "wan6": {
+      "device": "wan",
+      "proto": "dhcpv6",
+      "peerdns": false
+    },
+    "wwan": {
+      "proto": "dhcp",
+      "metric": 15,
+      "peerdns": false
+    },
+    "wwan5g": {
+      "device": "usb0",
+      "proto": "dhcp",
+      "metric": 25,
+      "peerdns": false
+    }
+  },
+  "wireless": {
+    "country": "IN",
+    "radios": {
+      "radio0": {
+        "band": "2g",
+        "channel": "1",
+        "htmode": "HE20",
+        "path": "platform/soc/18000000.wifi"
+      },
+      "radio1": {
+        "band": "5g",
+        "channel": "44",
+        "htmode": "HE80",
+        "path": "platform/soc/18000000.wifi+1"
+      }
+    },
+    "ifaces": {
+      "default_radio0": {
+        "device": "radio0",
+        "network": "lan",
+        "mode": "ap",
+        "ssid": "ZeroFi",
+        "encryption": "psk2",
+        "key": "<LAN_WIFI_PSK>"
+      },
+      "default_radio1": {
+        "device": "radio1",
+        "network": "lan",
+        "mode": "ap",
+        "ssid": "ZeroFi",
+        "encryption": "psk2",
+        "key": "<LAN_WIFI_PSK>"
+      },
+      "wwan": {
+        "device": "radio1",
+        "network": "wwan",
+        "mode": "sta",
+        "ssid": "<UPSTREAM_FIBER_SSID>",
+        "encryption": "psk2",
+        "key": "<UPSTREAM_FIBER_PSK>"
+      },
+      "zero5_radio0": {
+        "device": "radio0",
+        "network": "lan5",
+        "mode": "ap",
+        "ssid": "Zero5",
+        "encryption": "psk2",
+        "key": "<LAN_WIFI_PSK>"
+      },
+      "zero5_radio1": {
+        "device": "radio1",
+        "network": "lan5",
+        "mode": "ap",
+        "ssid": "Zero5",
+        "encryption": "psk2",
+        "key": "<LAN_WIFI_PSK>"
+      }
+    }
+  },
+  "dhcp": {
+    "noresolv": true,
+    "servers": [
+      "/mask.icloud.com/",
+      "/mask-h2.icloud.com/",
+      "/use-application-dns.net/",
+      "127.0.0.1#5053"
+    ],
+    "doh_servers": [
+      "127.0.0.1#5053"
+    ],
+    "doh_backup_servers": [
+      "94.140.14.14",
+      "94.140.15.15"
+    ],
+    "pools": {
+      "lan": {
+        "interface": "lan",
+        "start": 10,
+        "limit": 230,
+        "leasetime": "12h",
+        "dhcpv4": "server",
+        "dhcpv6": "server",
+        "ra": "server"
+      },
+      "lan5": {
+        "interface": "lan5",
+        "start": 10,
+        "limit": 230,
+        "leasetime": "12h",
+        "dhcpv4": "server"
+      }
+    }
+  },
+  "https_dns_proxy": {
+    "resolver_url": "https://dns.adguard-dns.com/dns-query",
+    "bootstrap_dns": [
+      "94.140.14.14",
+      "94.140.15.15"
+    ],
+    "listen_addr": "127.0.0.1",
+    "listen_port": 5053,
+    "force_dns": true,
+    "force_dns_ports": [
+      53,
+      853
+    ],
+    "force_dns_src_interfaces": [
+      "lan",
+      "lan5"
+    ],
+    "canary_icloud": true,
+    "canary_mozilla": true
+  },
+  "sqm": {
+    "queues": {
+      "wwan": {
+        "enabled": true,
+        "interface": "phy1-sta0",
+        "download": 26500,
+        "upload": 26500,
+        "qdisc": "cake",
+        "script": "layer_cake.qos",
+        "iqdisc_opts": "nat ingress dual-dsthost diffserv4",
+        "eqdisc_opts": "nat dual-srchost ack-filter diffserv4"
+      },
+      "wwan5g": {
+        "enabled": true,
+        "interface": "usb0",
+        "download": 19500,
+        "upload": 6200,
+        "qdisc": "cake",
+        "script": "layer_cake.qos",
+        "iqdisc_opts": "nat ingress dual-dsthost diffserv4",
+        "eqdisc_opts": "nat dual-srchost ack-filter diffserv4"
+      }
+    }
+  },
+  "mwan3": {
+    "globals": {
+      "section_name": "globals",
+      "mmx_mask": "0x3F00",
+      "logging": true
+    },
+    "interfaces": {
+      "wwan": {
+        "enabled": true,
+        "family": "ipv4",
+        "track_method": "ping",
+        "track_ip": [
+          "8.8.8.8",
+          "94.140.14.14"
+        ],
+        "interval": 5,
+        "down": 3,
+        "up": 2
+      },
+      "wwan5g": {
+        "enabled": true,
+        "family": "ipv4",
+        "track_method": "ping",
+        "track_ip": [
+          "8.8.8.8",
+          "94.140.14.14"
+        ],
+        "interval": 5,
+        "down": 3,
+        "up": 2
+      }
+    },
+    "members": {
+      "fiber_m1": {
+        "interface": "wwan",
+        "metric": 1,
+        "weight": 1
+      },
+      "fiber_m2": {
+        "interface": "wwan",
+        "metric": 2,
+        "weight": 1
+      },
+      "fiveg_m1": {
+        "interface": "wwan5g",
+        "metric": 1,
+        "weight": 1
+      },
+      "fiveg_m2": {
+        "interface": "wwan5g",
+        "metric": 2,
+        "weight": 1
+      }
+    },
+    "policies": {
+      "fiber_first": {
+        "use_member": [
+          "fiber_m1",
+          "fiveg_m2"
+        ],
+        "last_resort": "default"
+      },
+      "fiveg_first": {
+        "use_member": [
+          "fiveg_m1",
+          "fiber_m2"
+        ],
+        "last_resort": "default"
+      }
+    },
+    "rules": {
+      "dns_fiber": {
+        "family": "ipv4",
+        "proto": "all",
+        "dest_ip": "94.140.14.0/23",
+        "use_policy": "fiber_first"
+      },
+      "zero5_rule": {
+        "family": "ipv4",
+        "proto": "all",
+        "src_ip": "10.10.20.0/24",
+        "use_policy": "fiveg_first"
+      },
+      "default_fiber": {
+        "family": "ipv4",
+        "proto": "all",
+        "dest_ip": "0.0.0.0/0",
+        "use_policy": "fiber_first"
+      }
+    }
+  }
+}
