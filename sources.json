@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-27T19:50:00+05:30",
+  "discovery": {
+    "openwrt_versions_url": "https://downloads.openwrt.org/.versions.json",
+    "openwrt_profiles_url_template": "https://downloads.openwrt.org/releases/{version}/targets/{target}/profiles.json",
+    "openwrt_file_url_template": "https://downloads.openwrt.org/releases/{version}/targets/{target}/{name}",
+    "github_release_api_template": "https://api.github.com/repos/{repo}/releases/tags/{tag}",
+    "github_latest_api_template": "https://api.github.com/repos/{repo}/releases/latest"
+  },
+  "defaults": {
+    "stock_router_url": "https://192.168.31.1",
+    "stock_host": "192.168.31.1",
+    "openwrt_init_host": "192.168.1.1",
+    "openwrt_lan_host": "10.10.10.1",
+    "factory_admin_password": "Jiocentrum",
+    "stock_backup_key": "/etc/server.key",
+    "staging_path": "/a",
+    "breeze_output": "encrypted_backup_mod.tar.gz",
+    "breeze_guide_url": "https://github.com/git404x/JioIDU/blob/main/docs/stock-unlock.md",
+    "doh_resolver_url": "https://dns.adguard-dns.com/dns-query",
+    "bootstrap_dns": [
+      "94.140.14.14",
+      "94.140.15.15"
+    ]
+  },
+  "compatibility": {
+    "mediatek": {
+      "floor": [2, 0, 19],
+      "confirmed": [2, 0, 19, 6],
+      "cutoff": [3, 2, 0],
+      "fixed": [3, 2, 3],
+      "dos_route": true
+    },
+    "qualcomm": {
+      "cutoff": [3, 2, 6],
+      "dos_route": true
+    }
+  },
+  "nand_geometry": {
+    "mediatek_ubi2": {
+      "peb_bytes": 131072,
+      "min_io_bytes": 2048,
+      "subpage_bytes": 2048,
+      "vid_offset": 2048,
+      "data_offset": 4096,
+      "mtd6_max_bytes": 94371840
+    }
+  },
+  "models": {
+    "6j01": {
+      "title": "JIDU6J01 (JioRouter AX6000, MediaTek MT7986A)",
+      "arch_family": "mediatek",
+      "aliases": [
+        "JIDU6J01",
+        "JIDU6201",
+        "JIDU6401",
+        "JIDU6601",
+        "JIDU6701"
+      ],
+      "openwrt": {
+        "target": "mediatek/filogic",
+        "profile": "jiorouter_ax6000-jidu6j01",
+        "version": "25.12.7",
+        "factory_builder": "ubinize",
+        "images": {
+          "initramfs": {
+            "name": "openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6j01-initramfs-kernel.bin",
+            "sha256": "6b6afad265517d84e5382b6abf7c3a6df36e9a95c9c2b0c6a1363f8ec6bceefd",
+            "size": 9355752,
+            "url": "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6j01-initramfs-kernel.bin"
+          },
+          "sysupgrade": {
+            "name": "openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6j01-squashfs-sysupgrade.bin",
+            "sha256": "c2792d7071bfc94512d43771676e73b42f4522c6a03de70ed05c8db44e288ddb",
+            "size": 10096930,
+            "url": "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6j01-squashfs-sysupgrade.bin"
+          }
+        }
+      },
+      "boot": {
+        "strategy": "fixed_ubi2",
+        "target_partition": "ubi2",
+        "env": {
+          "bootcmd": "ubi detach; ubi part ubi2; ubi read 46000000 kernel; fdt addr $(fdtcontroladdr); fdt rm /signature; bootm 0x46000000",
+          "dual_boot.current_slot": "1",
+          "dual_boot.slot_0_invalid": "1",
+          "dual_boot.slot_1_invalid": "1"
+        },
+        "unset_env": [
+          "ipaddr"
+        ]
+      }
+    },
+    "6101": {
+      "title": "JIDU6101 (JioRouter AX6000, MediaTek MT7986A)",
+      "arch_family": "mediatek",
+      "aliases": [
+        "JIDU6101"
+      ],
+      "openwrt": {
+        "target": "mediatek/filogic",
+        "profile": "jiorouter_ax6000-jidu6101",
+        "version": "25.12.7",
+        "factory_builder": "ubinize",
+        "images": {
+          "initramfs": {
+            "name": "openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6101-initramfs-kernel.bin",
+            "sha256": "02e4523fda5ee54e52e0a9f7dfc4d0e3a7ce5808532a0109dadf1e88c655b2ef",
+            "size": 9355752,
+            "url": "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6101-initramfs-kernel.bin"
+          },
+          "sysupgrade": {
+            "name": "openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6101-squashfs-sysupgrade.bin",
+            "sha256": "a8a8d9af0e829ceba9375fb512a5f8e67b04bbb3abba0befa223c71123a3cd7a",
+            "size": 10096930,
+            "url": "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6101-squashfs-sysupgrade.bin"
+          }
+        }
+      },
+      "boot": {
+        "strategy": "fixed_ubi2",
+        "target_partition": "ubi2",
+        "env": {
+          "bootcmd": "ubi detach; ubi part ubi2; ubi read 46000000 kernel; fdt addr $(fdtcontroladdr); fdt rm /signature; bootm 0x46000000",
+          "dual_boot.current_slot": "1",
+          "dual_boot.slot_0_invalid": "1",
+          "dual_boot.slot_1_invalid": "1"
+        },
+        "unset_env": [
+          "ipaddr"
+        ]
+      }
+    },
+    "6j11": {
+      "title": "JIDU6J11 (JioRouter AX6000, Qualcomm IPQ9574)",
+      "arch_family": "qualcomm",
+      "aliases": [
+        "JIDU6J11",
+        "JIDU6111",
+        "JIDU6411",
+        "JIDU6611",
+        "JIDU6711",
+        "JIDU6811",
+        "JIDU6911"
+      ],
+      "openwrt": {
+        "target": "qualcommbe/ipq95xx",
+        "profile": "jiorouter_ax6000-jidu6j11",
+        "version": "v1.0.0",
+        "github_repo": "themayankraut/Jio-AX6000-6J11-OpenWRT-SSH",
+        "release_tag": "v1.0.0",
+        "fallback_mirror_repo": "wpfyorg/idu-unlock",
+        "fallback_tag": "fw-2026.10",
+        "images": {
+          "factory": {
+            "name": "openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-initramfs-factory.ubi",
+            "sha256": "f4afd832b096d6abdc79a01b9a03607f5c79868b5711ff5b455f4fbfed072aa5",
+            "size": 20709376,
+            "url": "https://github.com/themayankraut/Jio-AX6000-6J11-OpenWRT-SSH/releases/download/v1.0.0/openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-initramfs-factory.ubi"
+          },
+          "sysupgrade": {
+            "name": "openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-squashfs-sysupgrade.bin",
+            "sha256": "fe4c799cf7f772c7686a28ab93aec380665458eab814b4be450fe4329da42069",
+            "size": 17193258,
+            "url": "https://github.com/themayankraut/Jio-AX6000-6J11-OpenWRT-SSH/releases/download/v1.0.0/openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-squashfs-sysupgrade.bin"
+          },
+          "smallbuffers": {
+            "name": "openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-smallbuffers-squashfs-sysupgrade.bin",
+            "sha256": "0cfbac86c1e9622bb8aba31b8e8ee01f29ea05ec22df90f44ed6bc8213314bc7",
+            "size": 17193258,
+            "url": "https://github.com/themayankraut/Jio-AX6000-6J11-OpenWRT-SSH/releases/download/v1.0.0/openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-smallbuffers-squashfs-sysupgrade.bin"
+          },
+          "initramfs": {
+            "name": "openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-initramfs-uImage.itb",
+            "sha256": "7f5c2a9a6f87552d48964197cfc1a8a3a0673618a47fc8e4f51e59cba0bbe729",
+            "size": 17757936,
+            "url": "https://github.com/wpfyorg/idu-unlock/releases/download/fw-2026.10/openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-jidu6j11-initramfs-uImage.itb"
+          }
+        }
+      },
+      "boot": {
+        "strategy": "ab_cmdline_rootfs",
+        "slot_a": "rootfs",
+        "slot_b": "rootfs_1"
+      }
+    }
+  }
+}
