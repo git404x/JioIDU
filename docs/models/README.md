@@ -1,58 +1,38 @@
-# JIDU model guides
+# JIDU Model Guides
 
-Every model this project supports has its own page. Start with the page for
-your unit: it lists the exact image files, the route that model uses, its UART
-reference, and the parts that differ from its siblings.
+Each supported JIDU6xxx model has a dedicated reference listing its exact OpenWrt target, firmware image set, OEM MFG layout quirks, UART pinout status, and recovery commands.
 
-The 6j01 pages lead with the automated SSH path, then the official 25.12.6
-sysupgrade. JIDU6101 uses its own matching factory stage. The 6j11 pages use
-the Mayank SSH method; UART is recovery only. Every listed model, JIDU6711
-included, has a verified install.
-The shared procedure, with the reasoning behind each command, is
-[Installing OpenWrt](../../OPENWRT.md).
+- MediaTek `6j01` / `6101` pages use automated two-stage flashing (`jioidu flash 6101` or `jioidu flash 6j01`), building a local `ubinize` factory UBI from official OpenWrt (`25.12.7` in [sources.json](../../sources.json); `25.12.6` or newer required for [OpenWrt PR 25122](https://github.com/openwrt/openwrt/pull/25122) SPI-NAND pinctrl fix), then flashing the matching official `squashfs-sysupgrade.bin` without `-F`.
+- Qualcomm `6j11` pages use automated dynamic A/B slot flashing (`jioidu flash 6j11`) based on the community Mayank SSH method; UART is recovery-only.
+- Shared operational runbooks live in [Hardware QA, Backup, and Recovery](../hardware-qa.md), [Stock Unlock and Internals](../stock-unlock.md), and [OpenWrt Dual-WAN Profile](../openwrt-dualwan.md).
 
-| Model | Family | Official OpenWrt | Route | UART pins | Status |
-| --- | --- | --- | --- | --- | --- |
-| [JIDU6101](JIDU6101.md) | MediaTek `6j01` | Yes (`jidu6101`) | Automated SSH, UART fallback | None published | Matching 6101 factory + official sysupgrade |
-| [JIDU6201](JIDU6201.md) | MediaTek `6j01` | Yes (`jidu6j01`) | SSH then official, UART fallback | None published | Official image; SSH primary |
-| [JIDU6401](JIDU6401.md) | MediaTek `6j01` | Yes (`jidu6j01`) | SSH then official, UART fallback | not hosted here | Official image; SSH primary |
-| [JIDU6601](JIDU6601.md) | MediaTek `6j01` | Yes (`jidu6j01`) | SSH then official, UART fallback | None published | Official image; SSH primary |
-| [JIDU6701](JIDU6701.md) | MediaTek `6j01` | Yes (`jidu6j01`) | SSH then official, UART fallback | None published | Official image; SSH primary |
-| [JIDU6111](JIDU6111.md) | Qualcomm `6j11` | No (community) | SSH (Mayank, primary), UART recovery | not hosted here | SSH primary; community |
-| [JIDU6411](JIDU6411.md) | Qualcomm `6j11` | No (community) | SSH (Mayank, primary), UART recovery | not hosted here | SSH primary; community |
-| [JIDU6611](JIDU6611.md) | Qualcomm `6j11` | No (community) | SSH (Mayank, primary), UART recovery | not hosted here | SSH primary; community |
-| [JIDU6711](JIDU6711.md) | Qualcomm `6j11` | No (community) | SSH (Mayank, primary), UART recovery | not hosted here | SSH primary; community; install verified |
-| [JIDU6811](JIDU6811.md) | Qualcomm `6j11` | No (community) | SSH (Mayank, primary), UART recovery | not hosted here | SSH primary; community |
-| [JIDU6911](JIDU6911.md) | Qualcomm `6j11` | No (community) | SSH (Mayank, primary), UART recovery | not hosted here | SSH primary; community |
+| Model | Family | Official OpenWrt | Route | UART Pins | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [JIDU6101](JIDU6101.md) | MediaTek `6101` (`6j01` SoC) | Yes (`jidu6101`) | Automated SSH, UART + TFTP fallback | None published | Arcadyan; drops directly to U-Boot prompt |
+| [JIDU6201](JIDU6201.md) | MediaTek `6j01` | Yes (`jidu6j01`) | Automated SSH, UART + TFTP fallback | None published | Binary MAC at MFG offset `0x00` |
+| [JIDU6401](JIDU6401.md) | MediaTek `6j01` | Yes (`jidu6j01`) | Automated SSH, UART + TFTP fallback | External photo linked | Sercomm (`SRCMJIO_`); binary MAC at MFG `0x20` |
+| [JIDU6601](JIDU6601.md) | MediaTek `6j01` | Yes (`jidu6j01`) | Automated SSH, UART + TFTP fallback | None published | ASCII MAC at MFG offset `0x1d0` |
+| [JIDU6701](JIDU6701.md) | MediaTek `6j01` | Yes (`jidu6j01`) | Automated SSH, UART + TFTP fallback | None published | Skyworth (`SKYWJIO_`); `R3.2.3` password fix observed here |
+| [JIDU6111](JIDU6111.md) | Qualcomm `6j11` | No (community) | Automated SSH (Mayank), UART recovery | None hosted | Shared `6j11` community image set |
+| [JIDU6411](JIDU6411.md) | Qualcomm `6j11` | No (community) | Automated SSH (Mayank), UART recovery | None hosted | Shared `6j11` community image set |
+| [JIDU6611](JIDU6611.md) | Qualcomm `6j11` | No (community) | Automated SSH (Mayank), UART recovery | None hosted | Sercomm (`SRCMJIO_`); duplicate session takeover target |
+| [JIDU6711](JIDU6711.md) | Qualcomm `6j11` | No (community) | Automated SSH (Mayank), UART recovery | None hosted | Unlock, backup, and OpenWrt verified on hardware |
+| [JIDU6811](JIDU6811.md) | Qualcomm `6j11` | No (community) | Automated SSH (Mayank), UART recovery | None hosted | Shared `6j11` community image set |
+| [JIDU6911](JIDU6911.md) | Qualcomm `6j11` | No (community) | Automated SSH (Mayank), UART recovery | None hosted | Shared `6j11` community image set |
 
-The 6101 factory stage wraps the official 25.12.6 `jidu6101` initramfs in the
-stock-compatible UBI layout. It contains the SPI-NAND pinctrl fix below and
-matches the official `jidu6101` sysupgrade identity, so the automated path does
-not need `-F`.
+## Before Flashing Any Model
 
-For the 6j01 official image, use 25.12.6 or newer. Older 25.12 builds could
-silently fail to write the SPI-NAND; the fix is
-[PR 25122](https://github.com/openwrt/openwrt/pull/25122), included in the
-25.12.6 images. The factory stages used by the automated 6j01 path now carry
-those fixed 25.12.6 initramfs payloads too.
-
-Not sure which model you have? Detection changes nothing:
-
-```sh
-./flash.sh detect
-```
-
-Whichever page you land on, back up before flashing. The backup is the only way
-back to stock, and it holds the factory data that the flash does not recreate,
-including `uboot_credentials.env` for the UART route.
-
-The backup needs root SSH: either a unit that is already unlocked (for example
-through UART), or a successful `unlock`. Run `./flash.sh check` first.
-
-If it reports `NO` on `R2.0.19.0` or an older build, and the web UI still has
-**Backup Settings** and **Restore Settings**, use the offline
-[`breeze` route](../BREEZE.md) to get root SSH from a modified configuration
-backup. It works on both the 6j01 and 6j11 families. If the web UI has no
-restore page, the UART route on the model page is the fallback, and you need it
-before flashing anything. See
-[Checking firmware compatibility](../../README.md#checking-firmware-compatibility).
+1. Identify the unit and check API unlock routes read-only:
+   ```sh
+   jioidu stock detect
+   jioidu stock check
+   ```
+2. Unlock root SSH (or use the offline [breeze backup route](../stock-unlock.md#offline-breeze-backup-route) if `check` returns `NO` and the stock Web UI offers Backup/Restore Settings):
+   ```sh
+   jioidu stock unlock --key ~/.ssh/idu_rsa
+   ```
+3. Run a verified [archival stock backup](../hardware-qa.md#archival-stock-backup) before touching flash partitions (stores `partitions/`, `credentials.env`, `uboot_credentials.env`, and `.tar.zst`):
+   ```sh
+   jioidu backup --host 192.168.31.1 --key ~/.ssh/idu_rsa
+   ```
+4. Connect via wired Ethernet (never Wi-Fi) and proceed with the model guide below.
