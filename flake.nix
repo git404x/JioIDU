@@ -7,33 +7,37 @@
 
   outputs = { self, nixpkgs }:
     let
+      version = "0.2.0";
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      runtimeToolsFor = pkgs: [
+        pkgs.openssh
+        pkgs.openssl
+        pkgs.mtdutils
+        pkgs.zstd
+        pkgs.gnutar
+        pkgs.ethtool
+        pkgs.iproute2
+        pkgs.iputils
+        pkgs.networkmanager
+        pkgs.iwd
+        pkgs.curl
+      ];
     in
     {
       packages = forAllSystems (pkgs:
         let
-          runtimeTools = [
-            pkgs.openssh
-            pkgs.openssl
-            pkgs.mtdutils
-            pkgs.zstd
-            pkgs.gnutar
-            pkgs.ethtool
-            pkgs.iproute2
-            pkgs.iputils
-            pkgs.networkmanager
-            pkgs.iwd
-            pkgs.curl
-          ];
+          runtimeTools = runtimeToolsFor pkgs;
           jioiduPkg = pkgs.buildGoModule {
             pname = "jioidu";
-            version = "0.2.0";
+            inherit version;
             src = ./.;
             vendorHash = null;
             subPackages = [ "cmd/jioidu" ];
+            ldflags = [ "-s" "-w" ];
             nativeBuildInputs = [ pkgs.makeWrapper ];
             nativeCheckInputs = [
+              pkgs.openssh
               pkgs.openssl
               pkgs.mtdutils
               pkgs.zstd
@@ -59,10 +63,40 @@
               mainProgram = "jioidu";
             };
           };
+          releasePkg = pkgs.buildGoModule {
+            pname = "jioidu-release";
+            inherit version;
+            src = ./.;
+            vendorHash = null;
+            nativeBuildInputs = [ pkgs.coreutils pkgs.gnutar ];
+            doCheck = false;
+            buildPhase = ''
+              runHook preBuild
+              export GOCACHE="$TMPDIR/go-cache"
+              mkdir -p "$TMPDIR/dist"
+              for arch in amd64 arm64; do
+                stage="$TMPDIR/dist/jioidu-${version}-linux-$arch"
+                mkdir -p "$stage/profiles"
+                CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$stage/jioidu" ./cmd/jioidu
+                cp ${./sources.json} "$stage/sources.json"
+                cp -r ${./profiles}/. "$stage/profiles/"
+                cp ${./README.md} ${./LICENSE} ${./CREDITS.md} "$stage/"
+                tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+                  -C "$TMPDIR/dist" -czf "$TMPDIR/dist/jioidu-${version}-linux-$arch.tar.gz" "jioidu-${version}-linux-$arch"
+              done
+              runHook postBuild
+            '';
+            installPhase = ''
+              mkdir -p "$out"
+              cp "$TMPDIR/dist"/*.tar.gz "$out/"
+              (cd "$out" && sha256sum *.tar.gz > SHA256SUMS)
+            '';
+          };
         in
         {
           default = jioiduPkg;
           jioidu = jioiduPkg;
+          release = releasePkg;
         }
       );
 
@@ -72,21 +106,9 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = [
-            self.packages.${pkgs.stdenv.hostPlatform.system}.default
+          packages = (runtimeToolsFor pkgs) ++ [
             pkgs.go
             pkgs.gopls
-            pkgs.openssh
-            pkgs.openssl
-            pkgs.mtdutils
-            pkgs.zstd
-            pkgs.gnutar
-            pkgs.ethtool
-            pkgs.iproute2
-            pkgs.iputils
-            pkgs.networkmanager
-            pkgs.iwd
-            pkgs.curl
             pkgs.git
             pkgs.fish
           ];

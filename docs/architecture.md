@@ -71,15 +71,14 @@ All hardware families, compatibility boundaries, NAND parameters, defaults, and 
 
 Every invocation of `jioidu` initializes `logx.New` (unless `--no-log-file` is passed):
 
-- Creates `--log-dir` (default `./logs`, mode `0750`) and opens `jioidu-<YYYYMMDD>-<HHMMSS>-<command_slug>.log` (mode `0600`).
+- Creates `--log-dir` (default `./logs`, mode `0750`) and opens `jioidu-<YYYYMMDD>-<HHMMSS>-<command_slug>-<rand>.log` (mode `0600`).
 - Writes `STEP` (`==>`), `INFO` (`[*]`), `OK` (`[+]`), `WARN` (`[!]`), `ERR` (`[-]`), and `DBG` (`[~]`) records with millisecond ISO-8601 timestamps to disk.
 - Prints all non-`DBG` levels to terminal (`ERR` to stderr, others to stdout); `DBG` records (external command timing, `WCGI` method statuses, `Transfer complete` rates) appear on terminal only with `-v` / `--verbose` while always persisting to the log file.
 
 ### Automatic Secret Redaction
 
-Sensitive values of length `>= 4` registered via `Logger.RegisterSecret` are scrubbed to `[REDACTED]` before any terminal or disk emission:
+Sensitive values of length `>= 2` registered longest-first via `Logger.RegisterSecret` are scrubbed to `[REDACTED]` before any terminal or disk emission:
 
 - Stock router admin password in `wcgi.Api.Connect`.
-- `breeze` root password in `wcgi.Breeze`.
+- `breeze` OpenSSL backup key and modified root password in `wcgi.Breeze` (passed via environment `-pass env:...`, not process arguments).
 - Ephemeral SSH passwords in `sysx.SSHClient.withAskpass`.
-- `--lan-psk` and `--fiber-psk` values passed to `jioidu openwrt render`.

@@ -25,6 +25,9 @@ nix develop
 # Build and run directly via Nix flake
 nix run .# -- --help
 
+# Build reproducible cross-arch static release bundles (amd64 + arm64 + SHA256SUMS)
+nix build .#release
+
 # Run full Go unit suite with race detector and Nix packaging checks
 nix flake check
 ```
@@ -58,12 +61,12 @@ Flags can be placed before or after positional subcommand arguments.
 
 | Group | Usage | Key Options & Notes |
 | :--- | :--- | :--- |
-| `qa` | `jioidu qa <preflight\|port\|wifi\|burnin\|record\|report> [options]` | `--iface` (`enp2s0` default for `preflight`/`port`; `wlan0` for `wifi`), `--profile` (`jidu-qa`), `--router` (`192.168.31.1`), `--state-dir` (`./state`), `--wait` (`25`), `--filter`, `--ping`, `--minutes` (`30.0`), `--log`, `--analyze`, `--field`, `--value`, `--dry-run`. `port` takes `<lan1\|lan2\|lan3\|lan4\|wan>`. |
-| `stock` | `jioidu stock <detect\|check\|unlock\|breeze> [options]` | `--router` (`https://192.168.31.1`), `--password` (or `JIDU_ADMIN_PASS`; defaults to `Jiocentrum` on `detect`/`check`), `--key`, `--address`, `--port` (`80`), `--patience` (`900`), `--json`, `--force`, `--dry-run`. `breeze <backup.tar.gz>` adds `--out` (`encrypted_backup_mod.tar.gz`), `--root-password`, `--salt`. `check` exits `2` when no injection vector exists. |
+| `qa` | `jioidu qa <preflight\|port\|wifi\|burnin\|record\|report> [options]` | Leaf subcommand options: `--iface` (auto-detects wired/wireless NIC if omitted), `--profile` (`jidu-qa`), `--host` (`192.168.31.1`), `--state-dir` (`./state`), `--wait` (`25`), `--filter`, `--ping`, `--minutes` (`30.0`), `--log`, `--analyze`, `--force`, `--field`, `--value`, `--dry-run`. `port` takes `<lan1\|lan2\|lan3\|lan4\|wan>`. |
+| `stock` | `jioidu stock <detect\|check\|unlock\|breeze> [options]` | `--url` (`https://192.168.31.1`), `--password` (or `JIDU_ADMIN_PASS`; defaults to `Jiocentrum` on `detect`/`check`), `--key`, `--address`, `--port` (`80`), `--patience` (`900`), `--json`, `--force`, `--dry-run`. `breeze <backup.tar.gz>` adds `--out` (`encrypted_backup_mod.tar.gz`), `--root-password`, `--salt`. `check` exits `2` when no injection vector exists. |
 | `backup` | `jioidu backup [options]` | `--host` (`192.168.31.1`), `--key`, `--out` (`./backups`), `--full-chip` (default `true`; pass `--full-chip=false` to skip `mtd0`), `--dry-run`. |
-| `ubi` | `jioidu ubi <build\|verify\|check-router> [options]` | `build <initramfs-kernel.bin> --out <factory.ubi>`; `verify <factory.ubi> [--fit <initramfs.bin>]`; `check-router [--host 192.168.31.1 --key PATH]`. |
-| `flash` | `jioidu flash <6j01\|6101\|6j11> [options]` | `--router` (`192.168.31.1`), `--openwrt-host` (`192.168.1.1`), `--key`, `--cache` (`./downloads`), `--image`, `--smallbuffers` (`6j11` only), `--download-only`, `--yes`, `--dry-run`. |
-| `openwrt` | `jioidu openwrt <validate\|render\|audit\|export> [options]` | `--profile` (`profiles/openwrt-dualwan.json`), `--out`, `--host` (`10.10.10.1`), `--key`, `--hostname`, `--lan-psk`, `--fiber-ssid`, `--fiber-psk`, `--ssh-pubkey`, `--no-redact` (`export` redacts secrets/MACs by default), `--dry-run`. |
+| `ubi` | `jioidu ubi <build\|verify> [options]` | `build <initramfs-kernel.bin> --out <factory.ubi> [--model 6j01\|6101] [--force] [--dry-run]`; `verify <factory.ubi> [--fit <initramfs.bin>] [--model 6j01\|6101]`. |
+| `flash` | `jioidu flash <6j01\|6101\|6j11\|alias> [options]` | `--host` (`192.168.31.1`), `--openwrt-host` (`192.168.1.1`), `--key`, `--cache` (`./downloads`), `--image`, `--smallbuffers` (`6j11` only), `--download-only`, `--check-only`, `--yes`, `--dry-run`. |
+| `openwrt` | `jioidu openwrt <validate\|render\|audit\|export> [options]` | `--profile` (`profiles/openwrt-dualwan.json`), `--out`, `--host` (`10.10.10.1`), `--key`, `--force`, `--allow-placeholders` (`render` reads edited profile defaults strictly), `--no-redact` (`export` writes `./exported.uci` redacted by default), `--dry-run`. |
 | `sources` | `jioidu sources <show\|update> [--check-only]` | `show` prints resolved `sources.json`; `update` refreshes OpenWrt stable + GitHub releases in `sources.json` (or reports drift with `--check-only`). |
 
 ## Logging and Upstream Discovery
@@ -85,7 +88,8 @@ jioidu sources update
 - [docs/architecture.md](docs/architecture.md): Go package structure, concurrent FIFO/download pipelines, `sources.json` schema, and dual-sink log scrubbing.
 - [docs/hardware-qa.md](docs/hardware-qa.md): Electrical/PoE safety, NetworkManager isolation, `jioidu qa` acceptance testing, archival backups, 3.3V UART/TFTP recovery, and revert-to-stock precautions.
 - [docs/stock-unlock.md](docs/stock-unlock.md): `/WCGI` session quirks, `changeUserPassword` and `setDosPreventions` injection internals, Dropbear RSA persistence, offline `breeze` patching, and MTD/MFG partition layouts.
-- [docs/openwrt-dualwan.md](docs/openwrt-dualwan.md): OpenWrt `25.12.7` Dual-WAN (`ZeroFi` + `Zero5`), AdGuard DoH (`127.0.0.1#5053`), per-WAN CAKE SQM, `mwan3` 24-character limit, `apk` packages, and live auditing/export.
+- [docs/openwrt-dualwan.md](docs/openwrt-dualwan.md): OpenWrt `25.12.7` Dual-WAN (`JIDU` + `JIDU-5G`), AdGuard DoH (`127.0.0.1#5053`), Android Private DNS port `853` compatibility, per-WAN CAKE SQM, `mwan3` 24-character limit, `apk` packages, and live auditing/export.
+- [docs/development-and-release.md](docs/development-and-release.md): Development setup, automated Go/Nix test execution, offline smoke checks, static cross-arch builds (`nix build .#release`), and release tagging.
 - [docs/models/README.md](docs/models/README.md): Per-model guides for all 11 supported JIDU6xxx devices.
 
 ## License and Upstream Attribution

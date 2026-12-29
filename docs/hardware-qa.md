@@ -18,7 +18,7 @@ Stock firmware operates at `192.168.31.1`, OpenWrt initramfs boots at `192.168.1
 Create an isolated Ethernet connection profile (`jidu-qa` is the default `--profile` checked by `jioidu qa preflight`) that never takes over the host default route:
 
 ```sh
-nmcli connection add type ethernet ifname enp2s0 con-name jidu-qa \
+nmcli connection add type ethernet ifname <wired-nic> con-name jidu-qa \
   ipv4.method auto ipv4.never-default yes ipv6.method ignore
 nmcli connection up jidu-qa
 ```
@@ -46,10 +46,10 @@ Use `jioidu qa` to qualify used or refurbished units before committing to purcha
 
 ### Step 1: Preflight
 
-Verifies `ethtool`, `ip`, and `ping` in `PATH`, checks that the `jidu-qa` NetworkManager profile is active on `--iface`, verifies Tailscale state, and inspects interface operstate and IPv4 addresses:
+Verifies `ethtool`, `ip`, and `ping` in `PATH`, auto-detects the active wired interface when `--iface` is omitted, checks that the `jidu-qa` NetworkManager profile is active, verifies Tailscale state, and inspects interface operstate and IPv4 addresses:
 
 ```sh
-jioidu qa preflight --iface enp2s0 --profile jidu-qa
+jioidu qa preflight --profile jidu-qa
 ```
 
 ### Step 2: Ethernet Port Verification
@@ -58,31 +58,31 @@ Plug the test cable sequentially into `lan1`, `lan2`, `lan3`, `lan4`, and `wan`:
 
 ```sh
 for p in lan1 lan2 lan3 lan4 wan; do
-  jioidu qa port "$p" --iface enp2s0 --router 192.168.31.1 --wait 25
+  jioidu qa port "$p" --host 192.168.31.1 --wait 25
 done
 ```
 
-Pass criteria enforced by `qa.TestPort`:
+Pass criteria enforced by `qa.TestPort` (explicitly rejecting wireless NICs):
 
 - `lan1`..`lan4`: `ethtool` detects link within `--wait` seconds (`25s` default), negotiates `1000Mb/s` `Full` duplex, holds an IPv4 address on `--iface`, and passes 20 ICMP pings (`-i 0.2 -W 2`) with `0%` loss and average RTT `< 2.0 ms`.
 - `wan`: connects to an active upstream port or loopback switch and validates L1 `Link detected: yes` via `ethtool`.
 
 ### Step 3: Wi-Fi Radio Scan
 
-Runs `iwctl station <iface> scan` and parses centi-dBm RSSI from `iwctl station <iface> get-networks rssi-dbms`:
+Auto-detects the active wireless NIC (unless `--iface` is given), runs `iwctl station <iface> scan`, and parses centi-dBm RSSI from `iwctl station <iface> get-networks rssi-dbms`:
 
 ```sh
-jioidu qa wifi --iface wlan0 --filter AirFiber --ping --router 192.168.31.1
+jioidu qa wifi --filter AirFiber --ping --host 192.168.31.1
 ```
 
 `--ping` runs 10 ICMP probes over `--iface` (`0%` loss required) when associated with the router SSID.
 
 ### Step 4: Ping Burn-In
 
-Runs continuous timestamped ICMP probes (`ping -D -i 0.5 -W 2`) for `--minutes` (default `30.0`, i.e., 3600 probes), writing raw output to `<state-dir>/burnin.log` and failing on any missing `icmp_seq`, `> 0%` loss, or timestamp gap `> 5.0 s`:
+Runs continuous timestamped ICMP probes (`ping -D -i 0.5 -W 2`) for `--minutes` (default `30.0`, i.e., 3600 probes), writing raw output to `<state-dir>/burnin.log` (pass `--force` to overwrite an existing capture) and failing on any missing `icmp_seq`, `> 0%` loss, missing timestamps, or gap `> 5.0 s`:
 
 ```sh
-jioidu qa burnin --router 192.168.31.1 --minutes 30
+jioidu qa burnin --host 192.168.31.1 --minutes 30
 # Re-evaluate an existing burn-in capture offline:
 jioidu qa burnin --analyze --log ./state/burnin.log
 ```
@@ -132,13 +132,13 @@ jioidu backup --host 192.168.31.1 --key ~/.ssh/idu_rsa --full-chip=false
 
 ## Pre-Flash Audit and Two-Stage Flashing
 
-Before running `jioidu flash`, inspect router readiness read-only:
+Before running `jioidu flash`, inspect router readiness read-only (`flash --check-only`, which also runs automatically during full flashing):
 
 ```sh
-jioidu ubi check-router --host 192.168.31.1 --key ~/.ssh/idu_rsa
+jioidu flash 6j01 --check-only --host 192.168.31.1 --key ~/.ssh/idu_rsa
 ```
 
-`check-router` verifies `/tmp` free RAM (`>= 30720 KiB`), `mtd6` (`ubi2`) bad blocks (`MTD6_BAD=0`), `/etc/fw_env.config`, and required stock utilities (`ubidetach`, `ubiformat`, `ubiattach`, `ubinfo`, `fw_setenv`, `fw_printenv`).
+`--check-only` verifies `/tmp` free RAM, target partition (`ubi2` / inactive `rootfs` slot) size and `bad_blocks=0`, `/etc/fw_env.config`, and required stock utilities (`ubidetach`, `ubiformat`, `ubinfo`, `fw_setenv`, `fw_printenv`, `sha256sum`).
 
 Then run the automated two-stage install (which checks wired link, verifies `MFG` SHA-256 across stock -> initramfs -> overlay, writes Stage-1 to the idle slot, waits for `192.168.1.1`, and executes `sysupgrade -n`):
 

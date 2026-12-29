@@ -140,11 +140,11 @@ Use `jioidu stock breeze` when `jioidu stock check` reports `NO` (older `R2.0.18
 
 Stock backups are gzipped tarballs encrypted with OpenSSL PBKDF2 AES-256 using `/etc/server.key`. `wcgi.Breeze` performs all edits locally offline:
 
-1. Decrypts the downloaded backup with `openssl enc -pbkdf2 -d -aes256 -k /etc/server.key`.
+1. Decrypts the downloaded backup via environment passphrase (`openssl enc -pbkdf2 -d -aes256 -pass env:JIOIDU_OPENSSL_KEY`, never exposing `/etc/server.key` in process arguments).
 2. Extracts safely (`safeExtractTarGz` rejects `..` path traversal, absolute paths, writes through symlinks, and macOS `._*`/`.DS_Store` junk).
 3. Sets a `$1$` MD5-crypt root password hash in `etc/shadow` (when `--root-password` >= 8 chars and optional `--salt` `[./0-9A-Za-z]{1,8}` are provided) and/or writes `--key` `.pub` into `etc/dropbear/authorized_keys` and `root/.ssh/authorized_keys` (`0600`).
 4. Installs Dropbear startup hooks into `etc/rc.local` (inserted before `exit 0`), `etc/firewall.user` (only if referenced by `etc/config/firewall`), `etc/mwan3.user`, and `/etc/init.d/idu-ssh` + `S99idu-ssh` / `K01idu-ssh`.
-5. Repacks every tar entry with `uid=0`, `gid=0` (`root:root`), re-encrypts with `/etc/server.key` to `--out` (default `encrypted_backup_mod.tar.gz`, mode `0600`), and decrypt-verifies the output before exiting.
+5. Repacks every tar entry with `uid=0`, `gid=0` (`root:root`), re-encrypts via temp file with `/etc/server.key`, decrypt-verifies the temp output, and atomically installs `--out` (default `encrypted_backup_mod.tar.gz`, mode `0600`).
 
 ### `/sbin/jiodualwan.sh` Quirk
 
