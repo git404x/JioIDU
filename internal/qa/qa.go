@@ -87,6 +87,9 @@ type ipAddrEntry struct {
 // Preflight runs sysx.RequireTools, nmcli isolation profile check, sysx.TailscaleStatus,
 // and `ip -4 -j addr show dev <iface>` concurrently using sysx.Parallel.
 func Preflight(ctx context.Context, log *logx.Logger, iface, profile string) (PreflightReport, error) {
+	if strings.TrimSpace(iface) == "" {
+		iface = sysx.DefaultWiredIface()
+	}
 	rep := PreflightReport{
 		Interface:    iface,
 		NMCLIProfile: profile,
@@ -338,16 +341,17 @@ func ParseIwctlRSSI(text string) map[string]float64 {
 }
 
 type BurnInSummary struct {
-	Samples     int     `json:"samples"`
-	MinSeq      int     `json:"min_seq"`
-	MaxSeq      int     `json:"max_seq"`
-	MissingSeqs []int   `json:"missing_seqs,omitempty"`
-	MaxGapS     float64 `json:"max_gap_s"`
-	MinMs       float64 `json:"min_ms"`
-	AvgMs       float64 `json:"avg_ms"`
-	MaxMs       float64 `json:"max_ms"`
-	P95Ms       float64 `json:"p95_ms"`
-	LossPct     float64 `json:"loss_pct"`
+	Samples       int     `json:"samples"`
+	MinSeq        int     `json:"min_seq"`
+	MaxSeq        int     `json:"max_seq"`
+	MissingSeqs   []int   `json:"missing_seqs,omitempty"`
+	MaxGapS       float64 `json:"max_gap_s"`
+	HasTimestamps bool    `json:"has_timestamps"`
+	MinMs         float64 `json:"min_ms"`
+	AvgMs         float64 `json:"avg_ms"`
+	MaxMs         float64 `json:"max_ms"`
+	P95Ms         float64 `json:"p95_ms"`
+	LossPct       float64 `json:"loss_pct"`
 }
 
 var (
@@ -381,6 +385,7 @@ func AnalyzeBurnIn(text string) BurnInSummary {
 
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if ts, ok := parseLineTimestamp(line); ok {
+			sum.HasTimestamps = true
 			if hasPrevTS {
 				gap := ts - prevTS
 				if gap > sum.MaxGapS {
@@ -488,6 +493,25 @@ type QAState struct {
 	Ports         map[string]PortResult `json:"ports,omitempty"`
 	WiFi          *WiFiScanResult       `json:"wifi,omitempty"`
 	BurnIn        *BurnInResult         `json:"burn_in,omitempty"`
+}
+
+var qaFieldKeyRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// ResolveInterface returns override or auto-detects a wired/wireless NIC via sysfs.
+func ResolveInterface(override string, wantWireless bool) (string, error) {
+	if s := strings.TrimSpace(override); s != "" {
+		return s, nil
+	}
+	if wantWireless {
+		if d := sysx.DefaultWirelessIface(); d != "" {
+			return d, nil
+		}
+		return "", errors.New("no active wireless network interface found; pass --iface")
+	}
+	if d := sysx.DefaultWiredIface(); d != "" {
+		return d, nil
+	}
+	return "", errors.New("no active wired network interface found; pass --iface")
 }
 
 func stateFilePath(stateDir string) string {
@@ -604,15 +628,23 @@ func TestPort(ctx context.Context, log *logx.Logger, portName, iface, routerIP s
 	default:
 		return fmt.Errorf("unsupported port %q (expected lan1..4 or wan)", portName)
 	}
+	resolvedIface, err := ResolveInterface(iface, false)
+	if err != nil {
+		if !dryRun {
+			return err
+		}
+		resolvedIface = fallbackStr(iface, "<auto-wired>")
+	}
+	if sysx.IsWireless(resolvedIface) {
+		return fmt.Errorf("interface %q is wireless; pass a wired Ethernet NIC for port %s", resolvedIface, port)
+	}
+	iface = resolvedIface
 	if dryRun {
 		if log != nil {
 			log.Info("[DRY-RUN] Would test port=%s iface=%s routerIP=%s wait=%s stateDir=%s",
 				port, iface, routerIP, wait, DefaultStateDir(stateDir))
 		}
 		return nil
-	}
-	if strings.TrimSpace(iface) == "" {
-		return errors.New("interface name is required")
 	}
 	if port != "wan" && strings.TrimSpace(routerIP) == "" {
 		return fmt.Errorf("router IP is required for %s ping test", port)
@@ -707,6 +739,17 @@ func TestPort(ctx context.Context, log *logx.Logger, portName, iface, routerIP s
 // ScanWiFi scans Wi-Fi via `iwctl`, parses centi-dBm RSSI, optionally filters by SSID
 // and runs a 10-packet ping test, and persists results into <stateDir>/qa_state.json.
 func ScanWiFi(ctx context.Context, log *logx.Logger, iface, routerIP, filter string, doPing bool, stateDir string, dryRun bool) error {
+	resolvedIface, err := ResolveInterface(iface, true)
+	if err != nil {
+		if !dryRun {
+			return err
+		}
+		resolvedIface = fallbackStr(iface, "<auto-wifi>")
+	}
+	iface = resolvedIface
+	if doPing && strings.TrimSpace(routerIP) == "" {
+		return errors.New("router IP is required when doPing is enabled")
+	}
 	if dryRun {
 		if log != nil {
 			log.Info("[DRY-RUN] Would scan Wi-Fi on iface=%s filter=%q doPing=%t routerIP=%s stateDir=%s",
@@ -714,14 +757,8 @@ func ScanWiFi(ctx context.Context, log *logx.Logger, iface, routerIP, filter str
 		}
 		return nil
 	}
-	if strings.TrimSpace(iface) == "" {
-		return errors.New("wireless interface name is required")
-	}
 	tools := []string{"iwctl"}
 	if doPing {
-		if strings.TrimSpace(routerIP) == "" {
-			return errors.New("router IP is required when doPing is enabled")
-		}
 		tools = append(tools, "ping")
 	}
 	if err := sysx.RequireTools(tools...); err != nil {
@@ -811,6 +848,14 @@ func RunBurnIn(ctx context.Context, log *logx.Logger, routerIP string, minutes f
 	if strings.TrimSpace(logFile) == "" {
 		logFile = filepath.Join(resolvedStateDir, "burnin.log")
 	}
+	if !analyzeOnly {
+		if strings.TrimSpace(routerIP) == "" {
+			return errors.New("router IP is required for burn-in")
+		}
+		if minutes <= 0 {
+			return errors.New("burn-in duration minutes must be > 0")
+		}
+	}
 	if dryRun {
 		if log != nil {
 			log.Info("[DRY-RUN] Would run burn-in routerIP=%s minutes=%.2f logFile=%s analyzeOnly=%t stateDir=%s",
@@ -820,12 +865,6 @@ func RunBurnIn(ctx context.Context, log *logx.Logger, routerIP string, minutes f
 	}
 
 	if !analyzeOnly {
-		if strings.TrimSpace(routerIP) == "" {
-			return errors.New("router IP is required for burn-in")
-		}
-		if minutes <= 0 {
-			return errors.New("burn-in duration minutes must be > 0")
-		}
 		if err := sysx.RequireTools("ping"); err != nil {
 			return err
 		}
@@ -868,6 +907,9 @@ func RunBurnIn(ctx context.Context, log *logx.Logger, routerIP string, minutes f
 	case summary.Samples == 0:
 		failErr = fmt.Errorf("burn-in log %s contained 0 ping samples", logFile)
 		br.Detail = failErr.Error()
+	case !summary.HasTimestamps:
+		failErr = fmt.Errorf("burn-in log %s has no timestamps (run ping with -D)", logFile)
+		br.Detail = failErr.Error()
 	case len(summary.MissingSeqs) > 0 || summary.LossPct > 0:
 		failErr = fmt.Errorf("burn-in detected packet loss %.2f%% (missing_seqs=%v)", summary.LossPct, summary.MissingSeqs)
 		br.Detail = failErr.Error()
@@ -906,6 +948,9 @@ func Record(log *logx.Logger, stateDir, field, value string) error {
 	key := strings.TrimSpace(field)
 	if key == "" {
 		return errors.New("field name is required")
+	}
+	if !qaFieldKeyRe.MatchString(key) {
+		return fmt.Errorf("invalid field name %q (allowed: [A-Za-z0-9_.-]+)", key)
 	}
 	st, err := loadState(stateDir)
 	if err != nil {

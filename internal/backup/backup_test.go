@@ -58,3 +58,29 @@ func TestVerifyBackupSanityAcceptsPopulatedPartitions(t *testing.T) {
 		t.Fatal("expected blank partition failure")
 	}
 }
+
+func TestQualcommBackupSanityAndFileOutTargetError(t *testing.T) {
+	cfg, _, err := sources.Load(filepath.Join("..", "..", "sources.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bdir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(bdir, "partitions"), 0o755)
+	sample := make([]byte, 256)
+	for i := range sample {
+		sample[i] = byte(i)
+	}
+	for _, name := range []string{"mtd1_0:MIBIB.bin", "mtd10_0:APPSBL.bin", "mtd13_rootfs.bin"} {
+		_ = os.WriteFile(filepath.Join(bdir, "partitions", name), sample, 0o600)
+	}
+	notes, err := VerifyBackupSanityForModel(bdir, "qualcomm", 131072)
+	if err != nil || len(notes) != 3 {
+		t.Fatalf("qualcomm VerifyBackupSanityForModel failed: notes=%v err=%v", notes, err)
+	}
+
+	regularFile := filepath.Join(t.TempDir(), "not-a-dir")
+	_ = os.WriteFile(regularFile, []byte("x"), 0o600)
+	if _, err := Run(context.Background(), cfg, Options{OutBase: regularFile, DryRun: true}, logx.Nop()); err == nil {
+		t.Fatal("expected error when OutBase points to an existing regular file")
+	}
+}

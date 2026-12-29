@@ -156,3 +156,33 @@ func TestBreezeRoundTrip(t *testing.T) {
 		t.Fatal("missing updated MD5 root password hash in etc/shadow")
 	}
 }
+
+func TestCallbackTargetSafeHookDestAndUnlockValidation(t *testing.T) {
+	if got := callbackTarget("192.168.31.10", 80); got != "192.168.31.10" {
+		t.Fatalf("port 80 callbackTarget = %q", got)
+	}
+	if got := callbackTarget("192.168.31.10", 8080); got != "192.168.31.10:8080" {
+		t.Fatalf("port 8080 callbackTarget = %q", got)
+	}
+
+	root := t.TempDir()
+	evilTarget := t.TempDir()
+	if err := os.Symlink(evilTarget, filepath.Join(root, "etc")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := safeHookDest(root, "etc/dropbear/authorized_keys"); err == nil {
+		t.Fatal("expected safeHookDest to block intermediate symlink directory")
+	}
+
+	cfg, _, err := sources.Load(filepath.Join("..", "..", "sources.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := NewApi("https://192.168.31.1", cfg, logx.Nop())
+	if err := Unlock(context.Background(), cfg, api, UnlockOptions{Port: 70000, DryRun: true}, logx.Nop()); err == nil {
+		t.Fatal("expected invalid port error")
+	}
+	if err := Unlock(context.Background(), cfg, api, UnlockOptions{Port: 80, KeyPath: "/nonexistent/key", DryRun: true}, logx.Nop()); err == nil {
+		t.Fatal("expected missing key error even on dry-run")
+	}
+}

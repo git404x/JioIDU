@@ -87,19 +87,19 @@ func TestParseIwctlRSSI(t *testing.T) {
 		"----------------------------------------------------------------------\n" +
 		"  Network name                      Security            RSSI\n" +
 		"----------------------------------------------------------------------\n" +
-		"  \x1b[1;32m>\x1b[0m ZeroFi                          psk                 \x1b[32m-4200\x1b[0m\n" +
-		"    Zero5                           psk                 -4850\n" +
-		"    ZeroFi                          psk                 -5900\n" +
+		"  \x1b[1;32m>\x1b[0m JIDU                            psk                 \x1b[32m-4200\x1b[0m\n" +
+		"    JIDU-5G                         psk                 -4850\n" +
+		"    JIDU                            psk                 -5900\n" +
 		"    Guest Net 2.4                   open                -7125\n"
 
 	got := ParseIwctlRSSI(sample)
 	if len(got) != 3 {
 		t.Fatalf("expected 3 unique SSIDs, got %+v", got)
 	}
-	if got["ZeroFi"] != -42.0 {
-		t.Fatalf("expected strongest RSSI -42.0 for ZeroFi, got %v", got["ZeroFi"])
+	if got["JIDU"] != -42.0 {
+		t.Fatalf("expected strongest RSSI -42.0 for JIDU, got %v", got["JIDU"])
 	}
-	if got["Zero5"] != -48.5 || got["Guest Net 2.4"] != -71.25 {
+	if got["JIDU-5G"] != -48.5 || got["Guest Net 2.4"] != -71.25 {
 		t.Fatalf("unexpected centi-dBm conversion: %+v", got)
 	}
 }
@@ -200,7 +200,7 @@ func TestPortScanBurnInRecordAndRenderReport(t *testing.T) {
 20 packets transmitted, 20 received, 0% packet loss, time 3800ms
 rtt min/avg/max/mdev = 0.300/0.410/0.620/0.070 ms`
 
-	iwctlOK := "  > ZeroFi  psk  -4100\n    Zero5   psk  -4400\n"
+	iwctlOK := "  > JIDU    psk  -4100\n    JIDU-5G psk  -4400\n"
 
 	binDir := installMockQATools(
 		t,
@@ -220,7 +220,7 @@ rtt min/avg/max/mdev = 0.300/0.410/0.620/0.070 ms`
 	if err := TestPort(context.Background(), log, "lan1", "eth0", "192.168.31.1", 0, stateDir, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := ScanWiFi(context.Background(), log, "wlan0", "192.168.31.1", "ZeroFi", true, stateDir, true); err != nil {
+	if err := ScanWiFi(context.Background(), log, "wlan0", "192.168.31.1", "JIDU", true, stateDir, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := RunBurnIn(context.Background(), log, "192.168.31.1", 0.05, "", false, stateDir, true); err != nil {
@@ -255,7 +255,7 @@ rtt min/avg/max/mdev = 0.300/0.410/0.620/0.070 ms`
 	if err := TestPort(context.Background(), log, "wan", "eth0", "", 0, stateDir, false); err != nil {
 		t.Fatalf("TestPort(wan) failed: %v", err)
 	}
-	if err := ScanWiFi(context.Background(), log, "wlan0", "192.168.31.1", "ZeroFi", true, stateDir, false); err != nil {
+	if err := ScanWiFi(context.Background(), log, "wlan0", "192.168.31.1", "JIDU", true, stateDir, false); err != nil {
 		t.Fatalf("ScanWiFi failed: %v", err)
 	}
 
@@ -317,5 +317,21 @@ rtt min/avg/max/mdev = 0.300/0.410/0.620/0.070 ms`
 	}
 	if err := RunBurnIn(context.Background(), log, "", 0, badBurn, true, stateDir, false); err == nil {
 		t.Fatal("expected analyzeOnly RunBurnIn to fail on missing sequence / gap")
+	}
+
+	// Verify untimestamped ping log is rejected during analyzeOnly.
+	noTSBurn := filepath.Join(stateDir, "no-ts.log")
+	if err := os.WriteFile(noTSBurn, []byte("64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=0.4 ms\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunBurnIn(context.Background(), log, "", 0, noTSBurn, true, stateDir, false); err == nil {
+		t.Fatal("expected analyzeOnly RunBurnIn to reject untimestamped ping logs")
+	}
+
+	if err := RunBurnIn(context.Background(), log, "192.168.31.1", 0, "", false, stateDir, true); err == nil {
+		t.Fatal("expected zero duration RunBurnIn error even on dry-run")
+	}
+	if err := Record(log, stateDir, "bad key:", "val"); err == nil {
+		t.Fatal("expected Record to reject invalid YAML field name")
 	}
 }

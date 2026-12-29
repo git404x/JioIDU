@@ -5,6 +5,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -61,6 +62,16 @@ func sha256File(path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
 func streamFIFOVerified(ctx context.Context, ssh *sysx.SSHClient, devPath, outFile string, expectedBytes int64, log *logx.Logger) (string, int64, error) {
 	if err := os.MkdirAll(filepath.Dir(outFile), 0o700); err != nil {
 		return "", 0, err
@@ -71,10 +82,19 @@ func streamFIFOVerified(ctx context.Context, ssh *sysx.SSHClient, devPath, outFi
 	}
 	defer f.Close()
 
+	tok := randomHex(4)
+	fifoPath := "/tmp/.jb-" + tok + ".p"
+	sumPath := "/tmp/.jb-" + tok + ".s"
+	ecPath := "/tmp/.jb-" + tok + ".ec"
+	devQ := shQuote(devPath)
+
 	remoteCmd := fmt.Sprintf(
-		`rm -f /tmp/.jb.p /tmp/.jb.s; mkfifo /tmp/.jb.p || exit 1; `+
-			`{ sha256sum </tmp/.jb.p >/tmp/.jb.s & pid=$!; cat %s | tee /tmp/.jb.p; wait "$pid" >/dev/null 2>&1 || true; }`,
-		devPath,
+		`trap 'rm -f %s %s' EXIT; rm -f %s %s %s; [ -r %s ] || exit 2; mkfifo %s || exit 1; `+
+			`{ sha256sum <%s >%s & pid=$!; { cat %s; printf '%%s' "$?" >%s; } | tee %s; wait "$pid" || exit 3; rc=$(cat %s 2>/dev/null || echo 1); [ "$rc" = "0" ] || exit 4; }`,
+		fifoPath, ecPath,
+		fifoPath, sumPath, ecPath,
+		devQ, fifoPath,
+		fifoPath, sumPath, devQ, ecPath, fifoPath, ecPath,
 	)
 
 	h := sha256.New()
@@ -92,10 +112,11 @@ func streamFIFOVerified(ctx context.Context, ssh *sysx.SSHClient, devPath, outFi
 		err = closeErr
 	}
 	if err != nil {
+		_, _ = ssh.Run(ctx, fmt.Sprintf("rm -f %s %s %s", fifoPath, sumPath, ecPath))
 		return "", 0, fmt.Errorf("stream %s: %w", devPath, err)
 	}
 
-	remoteRaw, rerr := ssh.Run(ctx, "cat /tmp/.jb.s; rm -f /tmp/.jb.p /tmp/.jb.s")
+	remoteRaw, rerr := ssh.Run(ctx, fmt.Sprintf("cat %s; rm -f %s", sumPath, sumPath))
 	if rerr != nil {
 		return "", 0, fmt.Errorf("read remote FIFO digest for %s: %w", devPath, rerr)
 	}
@@ -108,6 +129,10 @@ func streamFIFOVerified(ctx context.Context, ssh *sysx.SSHClient, devPath, outFi
 	diskHash, diskBytes, derr := sha256File(outFile)
 	if derr != nil {
 		return "", 0, derr
+	}
+	if expectedBytes > 0 && diskBytes != expectedBytes {
+		return "", 0, fmt.Errorf("short or mismatched byte count on %s: got %d bytes, expected %d",
+			devPath, diskBytes, expectedBytes)
 	}
 	if streamHash != remoteHash || streamHash != diskHash || diskBytes != written {
 		return "", 0, fmt.Errorf("bit-for-bit verification mismatch on %s: remote=%s stream=%s disk=%s",
@@ -159,47 +184,92 @@ func archiveRemoteTree(ctx context.Context, ssh *sysx.SSHClient, remoteDir, outZ
 	return fi.Size(), nil
 }
 
+func checkPartitionEntropy(path, label string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return "", fmt.Errorf("missing or empty critical partition %s", label)
+	}
+	sample := raw
+	if len(sample) > 8192 {
+		sample = sample[:8192]
+	}
+	uniq := make(map[byte]struct{}, 256)
+	for _, b := range sample {
+		uniq[b] = struct{}{}
+	}
+	if len(uniq) <= 2 {
+		return "", fmt.Errorf("%s looks blank or erased (unique_bytes=%d)", label, len(uniq))
+	}
+	return fmt.Sprintf("%s: non-blank entropy (%d unique bytes in sample)", label, len(uniq)), nil
+}
+
+// VerifyBackupSanity checks MediaTek SPI-NAND backup partitions and FIT/UBI structures.
 func VerifyBackupSanity(bdir string, pebBytes int) ([]string, error) {
+	return VerifyBackupSanityForModel(bdir, "mediatek", pebBytes)
+}
+
+// VerifyBackupSanityForModel validates backup partition entropy and FIT/UBI markers according to archFamily.
+func VerifyBackupSanityForModel(bdir, archFamily string, pebBytes int) ([]string, error) {
 	if pebBytes <= 0 {
 		pebBytes = 131072
 	}
 	var notes []string
-	required := []string{
-		"partitions/mtd1_BL2.bin",
-		"partitions/mtd3_Factory.bin",
-		"partitions/mtd4_FIP.bin",
-		"partitions/mtd6_ubi2.bin",
-		"partitions/mtd7_MFG.bin",
-	}
-	for _, rel := range required {
-		p := filepath.Join(bdir, filepath.FromSlash(rel))
-		raw, err := os.ReadFile(p)
-		if err != nil || len(raw) == 0 {
-			return nil, fmt.Errorf("missing or empty critical partition %s", rel)
+	if archFamily == "qualcomm" {
+		partDir := filepath.Join(bdir, "partitions")
+		entries, err := os.ReadDir(partDir)
+		if err != nil {
+			return nil, fmt.Errorf("read partitions directory: %w", err)
 		}
-		sample := raw
-		if len(sample) > 8192 {
-			sample = sample[:8192]
-		}
-		uniq := make(map[byte]struct{}, 256)
-		for _, b := range sample {
-			uniq[b] = struct{}{}
-		}
-		if len(uniq) <= 2 {
-			return nil, fmt.Errorf("%s looks blank or erased (unique_bytes=%d)", rel, len(uniq))
-		}
-		notes = append(notes, fmt.Sprintf("%s: non-blank entropy (%d unique bytes in sample)", rel, len(uniq)))
-	}
-
-	if m5, err := os.ReadFile(filepath.Join(bdir, "partitions", "mtd5_ubi.bin")); err == nil && len(m5) >= pebBytes {
-		total := len(m5) / pebBytes
-		valid := 0
-		for off := 0; off+4 <= len(m5); off += pebBytes {
-			if string(m5[off:off+4]) == "UBI#" {
-				valid++
+		var bins []string
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".bin") {
+				bins = append(bins, e.Name())
 			}
 		}
-		notes = append(notes, fmt.Sprintf("partitions/mtd5_ubi.bin: %d/%d PEBs contain UBI# headers", valid, total))
+		if len(bins) == 0 {
+			return nil, fmt.Errorf("no partition dumps found in %s", partDir)
+		}
+		checkedCritical := 0
+		for _, name := range bins {
+			low := strings.ToLower(name)
+			if strings.Contains(low, "mibib") || strings.Contains(low, "appsbl") ||
+				strings.Contains(low, "art") || strings.Contains(low, "rootfs") || strings.Contains(low, "mfg") {
+				note, err := checkPartitionEntropy(filepath.Join(partDir, name), "partitions/"+name)
+				if err != nil {
+					return nil, err
+				}
+				notes = append(notes, note)
+				checkedCritical++
+			}
+		}
+		if checkedCritical == 0 {
+			return nil, fmt.Errorf("qualcomm backup missing recognizable critical partitions (got %v)", bins)
+		}
+	} else {
+		required := []string{
+			"partitions/mtd1_BL2.bin",
+			"partitions/mtd3_Factory.bin",
+			"partitions/mtd4_FIP.bin",
+			"partitions/mtd6_ubi2.bin",
+			"partitions/mtd7_MFG.bin",
+		}
+		for _, rel := range required {
+			note, err := checkPartitionEntropy(filepath.Join(bdir, filepath.FromSlash(rel)), rel)
+			if err != nil {
+				return nil, err
+			}
+			notes = append(notes, note)
+		}
+		if m5, err := os.ReadFile(filepath.Join(bdir, "partitions", "mtd5_ubi.bin")); err == nil && len(m5) >= pebBytes {
+			total := len(m5) / pebBytes
+			valid := 0
+			for off := 0; off+4 <= len(m5); off += pebBytes {
+				if string(m5[off:off+4]) == "UBI#" {
+					valid++
+				}
+			}
+			notes = append(notes, fmt.Sprintf("partitions/mtd5_ubi.bin: %d/%d PEBs contain UBI# headers", valid, total))
+		}
 	}
 
 	if k, err := os.ReadFile(filepath.Join(bdir, "ubi_volumes", "ubi0_1_kernel.bin")); err == nil {
@@ -220,10 +290,20 @@ func Run(ctx context.Context, cfg *sources.Config, opts Options, log *logx.Logge
 	if outBase == "" {
 		outBase = "backups"
 	}
+	absOut, err := filepath.Abs(outBase)
+	if err != nil {
+		return "", err
+	}
+	if info, serr := os.Stat(absOut); serr == nil && !info.IsDir() {
+		return "", fmt.Errorf("backup target %s exists and is not a directory", absOut)
+	}
 
 	if opts.DryRun {
+		if err := sysx.RequireTools("tar", "zstd"); err != nil {
+			log.Warn("Host backup tool note: %v", err)
+		}
 		log.Info("[DRY-RUN] Read-only archival backup: host=%s key=%s out=%s full_chip=%t",
-			host, opts.KeyPath, outBase, opts.FullChip)
+			host, opts.KeyPath, absOut, opts.FullChip)
 		return "", nil
 	}
 
@@ -253,7 +333,7 @@ func Run(ctx context.Context, cfg *sources.Config, opts Options, log *logx.Logge
 	uptime := strings.Fields(mustRun(ctx, ssh, "cat /proc/uptime"))[0]
 	log.OK("Connected: %s (S/N: %s, uptime: %ss)", model, fallbackStr(serial, "unknown"), uptime)
 
-	absOut, err := filepath.Abs(outBase)
+	absOut, err = filepath.Abs(outBase)
 	if err != nil {
 		return "", err
 	}
@@ -302,7 +382,10 @@ func Run(ctx context.Context, cfg *sources.Config, opts Options, log *logx.Logge
 	}
 
 	reportEntries, err := sysx.Parallel(ctx, tasks, func(cctx context.Context, rt reportTask) (ArtifactEntry, error) {
-		out, _ := ssh.Run(cctx, rt.cmd)
+		out, rerr := ssh.Run(cctx, rt.cmd)
+		if rerr != nil {
+			return ArtifactEntry{}, fmt.Errorf("collect %s: %w", rt.rel, rerr)
+		}
 		dst := filepath.Join(bdir, filepath.FromSlash(rt.rel))
 		mode := os.FileMode(0o644)
 		if rt.secret {
@@ -360,7 +443,10 @@ func Run(ctx context.Context, cfg *sources.Config, opts Options, log *logx.Logge
 	}
 
 	log.Step("4/5 Streaming UBI Volumes & Stock OS Archives")
-	ubiList, _ := ssh.Run(ctx, `for d in /sys/class/ubi/ubi0_[0-9]*; do [ -d "$d" ] || continue; printf "%s\t%s\t%s\n" "$(basename "$d")" "$(cat "$d/name")" "$(cat "$d/data_bytes")"; done`)
+	ubiList, uerr := ssh.Run(ctx, `for d in /sys/class/ubi/ubi0_[0-9]*; do [ -d "$d" ] || continue; printf "%s\t%s\t%s\n" "$(basename "$d")" "$(cat "$d/name")" "$(cat "$d/data_bytes")"; done`)
+	if uerr != nil {
+		return "", fmt.Errorf("enumerate UBI volumes: %w", uerr)
+	}
 	for _, line := range strings.Split(strings.TrimSpace(ubiList), "\n") {
 		fields := strings.Split(line, "\t")
 		if len(fields) != 3 {
@@ -443,8 +529,17 @@ func Run(ctx context.Context, cfg *sources.Config, opts Options, log *logx.Logge
 		}
 	}
 
-	geom := cfg.NANDGeometry["mediatek_ubi2"]
-	sanity, err := VerifyBackupSanity(bdir, geom.PEBBytes)
+	archFamily := "mediatek"
+	pebBytes := 0
+	if key, spec, ok := cfg.FindByAlias(model); ok {
+		archFamily = spec.ArchFamily
+		if g, gok := cfg.GeomForModel(key); gok {
+			pebBytes = g.PEBBytes
+		}
+	} else if g, gok := cfg.GeomForModel("6j01"); gok {
+		pebBytes = g.PEBBytes
+	}
+	sanity, err := VerifyBackupSanityForModel(bdir, archFamily, pebBytes)
 	if err != nil {
 		return "", err
 	}
@@ -478,28 +573,41 @@ func Run(ctx context.Context, cfg *sources.Config, opts Options, log *logx.Logge
 	}
 
 	archivePath := filepath.Join(absOut, bname+".tar.zst")
+	tmpArchive := archivePath + ".tmp"
+	_ = os.Remove(tmpArchive)
+	defer os.Remove(tmpArchive)
+
 	tcmd := exec.CommandContext(ctx, "tar", "-cf", "-", "-C", absOut, bname)
+	var terrBuf, zerrBuf bytes.Buffer
+	tcmd.Stderr = &terrBuf
 	pipe, err := tcmd.StdoutPipe()
 	if err != nil {
 		return "", err
 	}
-	zcmd := exec.CommandContext(ctx, "zstd", "-T0", "-10", "-q", "-o", archivePath)
+	zcmd := exec.CommandContext(ctx, "zstd", "-T0", "-10", "-q", "-o", tmpArchive)
 	zcmd.Stdin = pipe
+	zcmd.Stderr = &zerrBuf
 	if err := tcmd.Start(); err != nil {
 		return "", err
 	}
 	if err := zcmd.Start(); err != nil {
+		_ = tcmd.Process.Kill()
+		_ = tcmd.Wait()
 		return "", err
 	}
 	if err := tcmd.Wait(); err != nil {
-		return "", err
+		_ = zcmd.Wait()
+		return "", fmt.Errorf("tar failed: %w (%s)", err, strings.TrimSpace(terrBuf.String()))
 	}
 	if err := zcmd.Wait(); err != nil {
-		return "", err
+		return "", fmt.Errorf("zstd failed: %w (%s)", err, strings.TrimSpace(zerrBuf.String()))
 	}
-	_ = os.Chmod(archivePath, 0o600)
-	if res, err := sysx.RunCmd(ctx, log, "zstd", "-t", archivePath); err != nil {
+	_ = os.Chmod(tmpArchive, 0o600)
+	if res, err := sysx.RunCmd(ctx, log, "zstd", "-t", tmpArchive); err != nil {
 		return "", fmt.Errorf("archive integrity check failed: %s", strings.TrimSpace(res.Stderr))
+	}
+	if err := os.Rename(tmpArchive, archivePath); err != nil {
+		return "", fmt.Errorf("install archive %s: %w", archivePath, err)
 	}
 	archSum, archSize, err := sha256File(archivePath)
 	if err != nil {
