@@ -208,8 +208,9 @@ type MWAN3RuleSpec struct {
 }
 
 var (
-	validUCINameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	configLineRe   = regexp.MustCompile(`^\s*config\s+([A-Za-z0-9_-]+)(?:\s+['"]?([^'"\s]+)['"]?)?\s*$`)
+	validUCINameRe           = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+	unresolvedPlaceholderRe  = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_]+>|\{\{[A-Za-z][A-Za-z0-9_]+\}\}`)
+	configLineRe             = regexp.MustCompile(`^\s*config\s+([A-Za-z0-9_-]+)(?:\s+['"]?([^'"\s]+)['"]?)?\s*$`)
 	packageLineRe  = regexp.MustCompile(`^\s*package\s+['"]?([A-Za-z0-9_-]+)['"]?\s*$`)
 	entryLineRe    = regexp.MustCompile(`^(\s*)(option|list)\s+([A-Za-z0-9_]+)\s+(.*)$`)
 	batchSetRe     = regexp.MustCompile(`^(\s*(?:set|add_list)\s+)([A-Za-z0-9_-]+)\.([^.=\s]+)\.([A-Za-z0-9_]+)=(.+)$`)
@@ -529,6 +530,45 @@ func reconcileProfileSpec(prof *Profile, pkgs []*uciPackage, vars map[string]str
 		setOption(wwan5gSec, "device", prof.Network.WWAN5G.Device)
 		setOption(wwan5gSec, "metric", strconv.Itoa(prof.Network.WWAN5G.Metric))
 	}
+	rNames := make([]string, 0, len(prof.Wireless.Radios))
+	for k := range prof.Wireless.Radios {
+		rNames = append(rNames, k)
+	}
+	sort.Strings(rNames)
+	for _, rName := range rNames {
+		r := prof.Wireless.Radios[rName]
+		if rSec := findSection(pkgs, "wireless", "wifi-device", rName); rSec != nil {
+			if prof.Wireless.Country != "" {
+				setOption(rSec, "country", prof.Wireless.Country)
+			}
+			if r.Channel != "" {
+				setOption(rSec, "channel", r.Channel)
+			}
+			if r.HTMode != "" {
+				setOption(rSec, "htmode", r.HTMode)
+			}
+		}
+	}
+	wNames := make([]string, 0, len(prof.Wireless.Ifaces))
+	for k := range prof.Wireless.Ifaces {
+		wNames = append(wNames, k)
+	}
+	sort.Strings(wNames)
+	for _, wName := range wNames {
+		wi := prof.Wireless.Ifaces[wName]
+		if wSec := findSection(pkgs, "wireless", "wifi-iface", wName); wSec != nil {
+			setOption(wSec, "device", wi.Device)
+			setOption(wSec, "network", wi.Network)
+			setOption(wSec, "mode", wi.Mode)
+			setOption(wSec, "ssid", wi.SSID)
+			if wi.Encryption != "" {
+				setOption(wSec, "encryption", wi.Encryption)
+			}
+			if wi.Key != "" {
+				setOption(wSec, "key", wi.Key)
+			}
+		}
+	}
 	if dohMain := findSection(pkgs, "https-dns-proxy", "main", "config"); dohMain != nil {
 		if prof.HTTPSDNSProxy.ForceDNS {
 			setOption(dohMain, "force_dns", "1")
@@ -575,9 +615,14 @@ func reconcileProfileSpec(prof *Profile, pkgs []*uciPackage, vars map[string]str
 	}
 }
 
-// RenderUCI validates profilePath and renders deterministic `uci batch` commands
-// from the JSON profile specification and flattened .uci template.
+// RenderUCI validates profilePath and renders deterministic `uci batch` commands,
+// rejecting any unresolved placeholders unless explicitly allowed via RenderUCIWithOptions.
 func RenderUCI(profilePath string, vars map[string]string) (string, error) {
+	return RenderUCIWithOptions(profilePath, vars, false)
+}
+
+// RenderUCIWithOptions renders deterministic `uci batch` commands with optional placeholder allowance.
+func RenderUCIWithOptions(profilePath string, vars map[string]string, allowPlaceholders bool) (string, error) {
 	prof, pkgs, err := loadAndValidateProfile(profilePath)
 	if err != nil {
 		return "", err
@@ -638,6 +683,11 @@ func RenderUCI(profilePath string, vars map[string]string) (string, error) {
 				if (e.Key == "dhcp_default_duid" && val == "<GENERATED_DUID>") ||
 					(e.Key == "ula_prefix" && val == "<GENERATED_ULA_PREFIX>") {
 					continue
+				}
+				if !allowPlaceholders {
+					if m := unresolvedPlaceholderRe.FindString(val); m != "" {
+						return "", fmt.Errorf("unresolved variable %s at %s.%s (set default in %s before rendering or pass --allow-placeholders)", m, ref, e.Key, profilePath)
+					}
 				}
 				if e.IsList {
 					fmt.Fprintf(&out, "add_list %s.%s=%s\n", ref, e.Key, uciQuote(val))
@@ -963,23 +1013,71 @@ func EvaluateAudit(raw string) AuditReport {
 		rep.Failures = append(rep.Failures, "dhcp.@dnsmasq[0] missing 127.0.0.1#5053 DoH resolver")
 	}
 
-	// 5. tc -s qdisc CAKE checks on phy1-sta0 and usb0
-	tcWWAN := sec["TC_WWAN"]
-	if strings.Contains(tcWWAN, "qdisc cake") {
-		rep.CakeWWAN = true
+	// 5. tc -s qdisc CAKE checks (dynamic SQM queue discovery via uci show sqm, with legacy TC_* fallback)
+	if sqmTC := strings.TrimSpace(sec["SQM_TC"]); sqmTC != "" {
+		chunks := strings.Split(sqmTC, "---SQM:")
+		checkedPrimary := false
+		for _, ch := range chunks {
+			ch = strings.TrimSpace(ch)
+			if ch == "" {
+				continue
+			}
+			firstNL := strings.IndexByte(ch, '\n')
+			hdr := ch
+			body := ""
+			if firstNL >= 0 {
+				hdr = ch[:firstNL]
+				body = ch[firstNL+1:]
+			}
+			hdr = strings.TrimSuffix(strings.TrimSpace(hdr), "---")
+			parts := strings.SplitN(hdr, ":", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			qName, devName := parts[0], parts[1]
+			isUSB := strings.HasPrefix(devName, "usb") || strings.Contains(strings.ToLower(qName), "usb") || strings.Contains(strings.ToLower(qName), "5g")
+			if isUSB {
+				if strings.Contains(body, "Cannot find device") || strings.TrimSpace(body) == "" {
+					rep.USB0Present = false
+					rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s (%s) absent (USB tether disconnected); skipped CAKE check", devName, qName))
+				} else {
+					rep.USB0Present = true
+					if strings.Contains(body, "qdisc cake") {
+						rep.CakeUSB0 = true
+					} else {
+						rep.Failures = append(rep.Failures, fmt.Sprintf("%s (%s) present without active CAKE qdisc", devName, qName))
+					}
+				}
+				continue
+			}
+			checkedPrimary = true
+			if strings.Contains(body, "qdisc cake") {
+				rep.CakeWWAN = true
+			} else {
+				rep.Failures = append(rep.Failures, fmt.Sprintf("CAKE qdisc not active on %s (%s)", devName, qName))
+			}
+		}
+		if !checkedPrimary && len(rep.Warnings) == 0 && len(rep.Failures) == 0 {
+			rep.Failures = append(rep.Failures, "no primary SQM queue configured in uci show sqm")
+		}
 	} else {
-		rep.Failures = append(rep.Failures, "CAKE qdisc not active on phy1-sta0")
-	}
-	tcUSB := sec["TC_USB0"]
-	if strings.Contains(tcUSB, "Cannot find device") || strings.TrimSpace(tcUSB) == "" {
-		rep.USB0Present = false
-		rep.Warnings = append(rep.Warnings, "usb0 interface absent (5G USB tether disconnected); skipped usb0 CAKE check")
-	} else {
-		rep.USB0Present = true
-		if strings.Contains(tcUSB, "qdisc cake") {
-			rep.CakeUSB0 = true
+		tcWWAN := sec["TC_WWAN"]
+		if strings.Contains(tcWWAN, "qdisc cake") {
+			rep.CakeWWAN = true
 		} else {
-			rep.Failures = append(rep.Failures, "usb0 present without active CAKE qdisc")
+			rep.Failures = append(rep.Failures, "CAKE qdisc not active on primary WAN SQM interface")
+		}
+		tcUSB := sec["TC_USB0"]
+		if strings.Contains(tcUSB, "Cannot find device") || strings.TrimSpace(tcUSB) == "" {
+			rep.USB0Present = false
+			rep.Warnings = append(rep.Warnings, "USB tether interface absent (disconnected); skipped USB CAKE check")
+		} else {
+			rep.USB0Present = true
+			if strings.Contains(tcUSB, "qdisc cake") {
+				rep.CakeUSB0 = true
+			} else {
+				rep.Failures = append(rep.Failures, "USB tether interface present without active CAKE qdisc")
+			}
 		}
 	}
 
@@ -1030,10 +1128,19 @@ echo "===PS==="
 ps w 2>&1 || ps 2>&1 || true
 echo "===DNSMASQ==="
 uci show dhcp.@dnsmasq[0] 2>&1 || true
-echo "===TC_WWAN==="
-tc -s qdisc show dev phy1-sta0 2>&1 || true
-echo "===TC_USB0==="
-tc -s qdisc show dev usb0 2>&1 || true
+echo "===SQM_TC==="
+SQM_LIST=$(uci show sqm 2>/dev/null | sed -n "s/^sqm\.\([^.]*\)\.interface=['\"]\?\([^'\"]*\)['\"]\?/\1=\2/p")
+if [ -n "$SQM_LIST" ]; then
+  for pair in $SQM_LIST; do
+    q=${pair%%=*}
+    dev=${pair#*=}
+    echo "---SQM:${q}:${dev}---"
+    tc -s qdisc show dev "$dev" 2>&1 || true
+  done
+else
+  echo "---SQM:wwan:wan---"
+  tc -s qdisc show dev wan 2>&1 || true
+fi
 echo "===MWAN3_NFT==="
 iptables-nft -t mangle -L mwan3_rules -n -v 2>&1 || true
 echo "===MWAN3_STATUS==="
@@ -1117,22 +1224,25 @@ func Audit(ctx context.Context, log *logx.Logger, ssh *sysx.SSHClient, dryRun bo
 
 // ExportUCI pulls live UCI configs from the router and writes a single flattened .uci
 // snapshot atomically (redacting secrets/identities when redact is true).
-func ExportUCI(ctx context.Context, log *logx.Logger, ssh *sysx.SSHClient, outFile string, redact bool, dryRun bool) error {
+func ExportUCI(ctx context.Context, log *logx.Logger, ssh *sysx.SSHClient, outFile string, redact bool, force bool, dryRun bool) error {
+	if strings.TrimSpace(outFile) == "" {
+		return errors.New("output file path is required")
+	}
+	if _, err := os.Stat(outFile); err == nil && !force {
+		return fmt.Errorf("output file %s already exists (pass --force to overwrite)", outFile)
+	}
 	if dryRun {
 		host := "<target>"
 		if ssh != nil && ssh.Host != "" {
 			host = ssh.Host
 		}
 		if log != nil {
-			log.Info("[DRY-RUN] Would export live UCI from %s to %s (redact=%t)", host, outFile, redact)
+			log.Info("[DRY-RUN] Would export live UCI from %s to %s (redact=%t force=%t)", host, outFile, redact, force)
 		}
 		return nil
 	}
 	if ssh == nil {
 		return errors.New("ssh client is required")
-	}
-	if strings.TrimSpace(outFile) == "" {
-		return errors.New("output file path is required")
 	}
 
 	if log != nil {

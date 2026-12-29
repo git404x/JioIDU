@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "openwrt-dualwan",
-  "title": "OpenWrt 25.12.7 Dual-WAN (ZeroFi + Zero5 + AdGuard DoH + CAKE SQM + mwan3)",
+  "title": "OpenWrt 25.12.7 Dual-WAN (JIDU + JIDU-5G + AdGuard DoH + CAKE SQM + mwan3)",
   "openwrt_version": "25.12.7",
   "template": "openwrt-dualwan.uci",
   "packages": [
@@ -16,7 +16,7 @@
   ],
   "variables": {
     "HOSTNAME": {
-      "default": "jidu6201",
+      "default": "jidu",
       "placeholder": "<HOSTNAME>",
       "required": false,
       "description": "Router UCI system hostname"
@@ -24,7 +24,7 @@
     "LAN_WIFI_PSK": {
       "placeholder": "<LAN_WIFI_PSK>",
       "required": true,
-      "description": "WPA2 PSK for ZeroFi and Zero5 access points"
+      "description": "WPA2 PSK for JIDU and JIDU-5G access points"
     },
     "UPSTREAM_FIBER_SSID": {
       "placeholder": "<UPSTREAM_FIBER_SSID>",
@@ -48,9 +48,9 @@
     }
   },
   "system": {
-    "hostname": "jidu6201",
-    "timezone": "IST-5:30",
-    "zonename": "Asia/Kolkata",
+    "hostname": "jidu",
+    "timezone": "UTC",
+    "zonename": "UTC",
     "leds": {
       "led_red": {
         "sysfs": "red:status",
@@ -114,7 +114,7 @@
     }
   },
   "wireless": {
-    "country": "IN",
+    "country": "00",
     "radios": {
       "radio0": {
         "band": "2g",
@@ -134,7 +134,7 @@
         "device": "radio0",
         "network": "lan",
         "mode": "ap",
-        "ssid": "ZeroFi",
+        "ssid": "JIDU",
         "encryption": "psk2",
         "key": "<LAN_WIFI_PSK>"
       },
@@ -142,7 +142,7 @@
         "device": "radio1",
         "network": "lan",
         "mode": "ap",
-        "ssid": "ZeroFi",
+        "ssid": "JIDU",
         "encryption": "psk2",
         "key": "<LAN_WIFI_PSK>"
       },
@@ -154,19 +154,19 @@
         "encryption": "psk2",
         "key": "<UPSTREAM_FIBER_PSK>"
       },
-      "zero5_radio0": {
+      "alt_radio0": {
         "device": "radio0",
         "network": "lan5",
         "mode": "ap",
-        "ssid": "Zero5",
+        "ssid": "JIDU-5G",
         "encryption": "psk2",
         "key": "<LAN_WIFI_PSK>"
       },
-      "zero5_radio1": {
+      "alt_radio1": {
         "device": "radio1",
         "network": "lan5",
         "mode": "ap",
-        "ssid": "Zero5",
+        "ssid": "JIDU-5G",
         "encryption": "psk2",
         "key": "<LAN_WIFI_PSK>"
       }
@@ -216,8 +216,7 @@
     "listen_port": 5053,
     "force_dns": true,
     "force_dns_ports": [
-      53,
-      853
+      53
     ],
     "force_dns_src_interfaces": [
       "lan",
@@ -327,7 +326,7 @@
         "dest_ip": "94.140.14.0/23",
         "use_policy": "fiber_first"
       },
-      "zero5_rule": {
+      "lan5_rule": {
         "family": "ipv4",
         "proto": "all",
         "src_ip": "10.10.20.0/24",

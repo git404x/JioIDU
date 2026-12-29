@@ -98,7 +98,7 @@ func TestRenderUCIDeterministicEndToEnd(t *testing.T) {
 
 	expectedSubstrings := []string{
 		"set system.@system[0].hostname='jioidu-lab'",
-		"set system.@system[0].zonename='Asia/Kolkata'",
+		"set system.@system[0].zonename='UTC'",
 		"set system.led_blue.trigger='phy1assoc'",
 		"set dropbear.main.Interface='lan'",
 		"set dropbear.main.Port='22'",
@@ -108,20 +108,22 @@ func TestRenderUCIDeterministicEndToEnd(t *testing.T) {
 		"set network.wwan.metric='15'",
 		"set network.wwan5g.device='usb0'",
 		"set network.wwan5g.metric='25'",
-		"set wireless.default_radio0.ssid='ZeroFi'",
-		"set wireless.zero5_radio1.ssid='Zero5'",
+		"set wireless.radio0.country='00'",
+		"set wireless.default_radio0.ssid='JIDU'",
+		"set wireless.alt_radio1.ssid='JIDU-5G'",
 		"set wireless.default_radio0.key='SyntheticLanPass99!'",
 		"set wireless.wwan.ssid='SyntheticFiberAP'",
 		"set wireless.wwan.key='SyntheticFiberPass88!'",
 		"set dhcp.@dnsmasq[0].noresolv='1'",
 		"add_list dhcp.@dnsmasq[0].server='127.0.0.1#5053'",
 		"set https-dns-proxy.config.force_dns='1'",
+		"add_list https-dns-proxy.config.force_dns_port='53'",
 		"set https-dns-proxy.@https-dns-proxy[0].bootstrap_dns='94.140.14.14,94.140.15.15'",
 		"set sqm.wwan.interface='phy1-sta0'",
 		"set sqm.wwan5g.interface='usb0'",
 		"set sqm.wwan.script='layer_cake.qos'",
 		"set mwan3.dns_fiber=rule",
-		"set mwan3.zero5_rule=rule",
+		"set mwan3.lan5_rule=rule",
 		"set mwan3.default_fiber=rule",
 		"commit mwan3",
 	}
@@ -129,6 +131,17 @@ func TestRenderUCIDeterministicEndToEnd(t *testing.T) {
 		if !strings.Contains(first, want) {
 			t.Fatalf("rendered UCI missing %q\nOutput:\n%s", want, first)
 		}
+	}
+	if strings.Contains(first, "force_dns_port='853'") {
+		t.Fatalf("rendered UCI must not force/reject Android Private DNS port 853")
+	}
+
+	// Missing required placeholder variable must fail unless allowPlaceholders is true.
+	if _, err := RenderUCI(profPath, nil); err == nil || !strings.Contains(err.Error(), "unresolved variable") {
+		t.Fatalf("expected unresolved variable error when rendering profile without values, got %v", err)
+	}
+	if withPH, err := RenderUCIWithOptions(profPath, nil, true); err != nil || !strings.Contains(withPH, "<LAN_WIFI_PSK>") {
+		t.Fatalf("expected allowPlaceholders=true to succeed cleanly: err=%v", err)
 	}
 
 	// Unprovided optional device-generated IDs must not be written as literal placeholders.
@@ -169,7 +182,7 @@ config wifi-iface 'default_radio0'
 	option device 'radio0'
 	option network 'lan'
 	option mode 'ap'
-	option ssid 'ZeroFi'
+	option ssid 'JIDU'
 	option key 'FakeLanSecretKey123'
 
 config wifi-iface 'wwan'
@@ -217,7 +230,7 @@ config login
 	}
 
 	for _, preserve := range []string{
-		"option ssid 'ZeroFi'",
+		"option ssid 'JIDU'",
 		"option key '<LAN_WIFI_PSK>'",
 		"option ssid '<UPSTREAM_FIBER_SSID>'",
 		"option key '<UPSTREAM_FIBER_PSK>'",
@@ -387,7 +400,7 @@ config device
 	option macaddr '02:00:00:00:00:01'
 package wireless
 config wifi-iface 'default_radio0'
-	option ssid 'ZeroFi'
+	option ssid 'JIDU'
 	option key 'MockSecretLanKey'
 config wifi-iface 'wwan'
 	option mode 'sta'
@@ -409,9 +422,10 @@ overlayfs:/overlay 120M 12M 108M 10% /
 ===DNSMASQ===
 dhcp.@dnsmasq[0].noresolv='1'
 dhcp.@dnsmasq[0].server='127.0.0.1#5053'
-===TC_WWAN===
+===SQM_TC===
+---SQM:wwan:phy1-sta0---
 qdisc cake 8001: root
-===TC_USB0===
+---SQM:wwan5g:usb0---
 Cannot find device "usb0"
 ===MWAN3_NFT===
 Chain mwan3_rules (1 references)
@@ -444,15 +458,21 @@ esac
 	}
 
 	outFile := filepath.Join(t.TempDir(), "snapshot.uci")
-	if err := ExportUCI(context.Background(), logx.Nop(), ssh, outFile, true, true); err != nil {
+	if err := ExportUCI(context.Background(), logx.Nop(), ssh, outFile, true, false, true); err != nil {
 		t.Fatalf("dryRun ExportUCI failed: %v", err)
 	}
 	if _, err := os.Stat(outFile); !os.IsNotExist(err) {
 		t.Fatalf("dryRun ExportUCI must not create %s", outFile)
 	}
 
-	if err := ExportUCI(context.Background(), logx.Nop(), ssh, outFile, true, false); err != nil {
+	if err := ExportUCI(context.Background(), logx.Nop(), ssh, outFile, true, false, false); err != nil {
 		t.Fatalf("ExportUCI failed: %v", err)
+	}
+	if err := ExportUCI(context.Background(), logx.Nop(), ssh, outFile, true, false, false); err == nil {
+		t.Fatal("expected ExportUCI without force to refuse overwriting existing file")
+	}
+	if err := ExportUCI(context.Background(), logx.Nop(), ssh, outFile, true, true, false); err != nil {
+		t.Fatalf("ExportUCI with force failed: %v", err)
 	}
 	exportedRaw, err := os.ReadFile(outFile)
 	if err != nil {
@@ -464,7 +484,7 @@ esac
 			t.Fatalf("ExportUCI leaked %q:\n%s", secret, exported)
 		}
 	}
-	if !strings.Contains(exported, "option ssid 'ZeroFi'") || !strings.Contains(exported, "<UPSTREAM_FIBER_SSID>") {
+	if !strings.Contains(exported, "option ssid 'JIDU'") || !strings.Contains(exported, "<UPSTREAM_FIBER_SSID>") {
 		t.Fatalf("ExportUCI did not preserve expected structure:\n%s", exported)
 	}
 }
